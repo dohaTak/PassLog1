@@ -1,0 +1,28 @@
+{
+  "project_info": {
+    "project_number": "503513369103",
+    "project_id": "paog-404"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:503513369103:android:a880df544b08d03ab2f17a",
+        "android_client_info": {
+          "package_name": "com.team404.passlog"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCHijpAW7tjbdQvFfVIC1Et7-MdTnMhtTI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

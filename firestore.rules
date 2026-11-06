@@ -1,0 +1,71 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isMember(studyId) {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/studies/$(studyId)/members/$(request.auth.uid));
+    }
+    function isOwner(studyId) {
+      return signedIn() &&
+        get(/databases/$(database)/documents/studies/$(studyId)).data.ownerId == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow read, create, update: if signedIn() && request.auth.uid == userId;
+      allow delete: if false;
+
+      match /memberships/{studyId} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow create: if signedIn() && request.auth.uid == userId &&
+          getAfter(/databases/$(database)/documents/studies/$(studyId)/members/$(userId)).data.uid == userId;
+        allow update, delete: if false;
+      }
+    }
+
+    match /studies/{studyId} {
+      // A signed-in user needs to preview the study name after entering its unguessable ID.
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid;
+      allow update: if isOwner(studyId) &&
+        request.resource.data.ownerId == resource.data.ownerId;
+      allow delete: if false;
+
+      match /members/{userId} {
+        allow read: if isMember(studyId);
+        allow create: if signedIn() && request.auth.uid == userId &&
+          request.resource.data.uid == userId &&
+          getAfter(/databases/$(database)/documents/studies/$(studyId)).data.ownerId is string;
+        allow update, delete: if false;
+      }
+      match /weeks/{weekId} {
+        allow read: if isMember(studyId);
+        allow create, update, delete: if isOwner(studyId);
+      }
+      match /tasks/{taskId} {
+        allow read: if isMember(studyId);
+        allow create: if isOwner(studyId) && request.resource.data.done == false;
+        allow update: if isOwner(studyId) ||
+          (isMember(studyId) && resource.data.assigneeId == request.auth.uid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done', 'completedAt']));
+        allow delete: if isOwner(studyId);
+      }
+      match /meetings/{meetingId} {
+        allow read: if isMember(studyId);
+        allow create, update, delete: if isOwner(studyId);
+      }
+      match /materials/{materialId} {
+        allow read: if isMember(studyId);
+        allow create: if isMember(studyId) && request.resource.data.authorId == request.auth.uid;
+        allow update: if isMember(studyId) &&
+          (isOwner(studyId) || resource.data.authorId == request.auth.uid) &&
+          request.resource.data.authorId == resource.data.authorId;
+        allow delete: if isMember(studyId) &&
+          (isOwner(studyId) || resource.data.authorId == request.auth.uid);
+      }
+    }
+  }
+}

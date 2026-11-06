@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.PassLog" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#089C91</item>
+        <item name="colorPrimaryVariant">#087C74</item>
+        <item name="colorSecondary">#089C91</item>
+        <item name="android:statusBarColor">#F5F7F8</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>
