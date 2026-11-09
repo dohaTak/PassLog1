@@ -651,6 +651,27 @@ class MainActivity : AppCompatActivity() {
                             repo().weeks(study.id) { r -> r.onSuccess { materialDialog(material, it) }.onFailure { error(it) } }
                         }
                     })
+
+                    if (material.authorId == repo().uid || owner()) {
+                        panel.addView(text("자료 삭제", 13, true, Color.RED).apply {
+                            setPadding(dp(8), 0, 0, dp(12))
+                            setOnClickListener {
+                                AlertDialog.Builder(this@MainActivity)
+                                    .setTitle("자료 삭제")
+                                    .setMessage("이 자료를 삭제하시겠습니까?")
+                                    .setNegativeButton("취소", null)
+                                    .setPositiveButton("삭제") { _, _ ->
+                                        repo().deleteMaterial(study.id, material.id) { result ->
+                                            result.onSuccess {
+                                                toast("자료가 삭제되었습니다.")
+                                                showMaterials()
+                                            }.onFailure { error(it) }
+                                        }
+                                    }
+                                    .show()
+                            }
+                        })
+                    }
                 }
             }.onFailure { error(it) }
         }
