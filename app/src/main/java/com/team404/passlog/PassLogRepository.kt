@@ -27,7 +27,7 @@ data class MaterialLink(
 )
 data class TimeCandidate(val start: Long, val end: Long)
 data class Availability(val id: String, val title: String, val weekId: String,
-    val slots: List<TimeCandidate>, val meetingId: String)
+    val slots: List<TimeCandidate>, val meetingId: String, val place: String = "")
 data class Participation(val member: Member, val present: Int, val late: Int, val absent: Int,
     val unrecorded: Int, val done: Int, val assigned: Int, val materials: Int)
 data class Member(val uid: String, val name: String)
@@ -269,17 +269,22 @@ class PassLogRepository(
                     TimeCandidate(start, end)
                 } ?: emptyList()
                 Availability(d.id, d.getString("title") ?: "", d.getString("weekId") ?: "",
-                    slots, d.getString("meetingId") ?: "")
+                    slots, d.getString("meetingId") ?: "", d.getString("place") ?: "")
             }.sortedBy { it.slots.firstOrNull()?.start ?: 0L }))
         }.addOnFailureListener { callback(Result.failure(it)) }
     }
 
-    fun createAvailability(studyId: String, title: String, weekId: String, slots: List<TimeCandidate>,
+    fun createAvailability(studyId: String, title: String, weekId: String, slots: List<TimeCandidate>, place: String,
                            callback: (Result<Unit>) -> Unit) {
         study(studyId).collection("availability").document().set(mapOf(
-            "title" to title, "weekId" to weekId, "meetingId" to "",
+            "title" to title, "weekId" to weekId, "meetingId" to "", "place" to place,
             "slots" to slots.map { mapOf("start" to it.start, "end" to it.end) },
         )).addOnSuccessListener { callback(Result.success(Unit)) }.addOnFailureListener { callback(Result.failure(it)) }
+    }
+
+    fun setAvailabilityPlace(studyId: String, roundId: String, place: String, callback: (Result<Unit>) -> Unit) {
+        study(studyId).collection("availability").document(roundId).update("place", place)
+            .addOnSuccessListener { callback(Result.success(Unit)) }.addOnFailureListener { callback(Result.failure(it)) }
     }
 
     fun responses(studyId: String, roundId: String, callback: (Result<Map<String, List<String>>>) -> Unit) {
@@ -295,13 +300,15 @@ class PassLogRepository(
             .addOnFailureListener { callback(Result.failure(it)) }
     }
 
-    fun confirmAvailability(studyId: String, round: Availability, index: Int, place: String,
+    fun confirmAvailability(studyId: String, round: Availability, index: Int,
                             callback: (Result<Unit>) -> Unit) {
         val roundRef = study(studyId).collection("availability").document(round.id)
         val meeting = study(studyId).collection("meetings").document()
         db.runTransaction { tx ->
             val snap = tx.get(roundRef)
             check(snap.getString("meetingId").isNullOrEmpty()) { "이미 확정된 모임입니다. 다시 조회해주세요." }
+            val place = snap.getString("place").orEmpty()
+            check(place.isNotBlank()) { "먼저 모임 장소를 설정해주세요." }
             val slot = round.slots[index]
             tx.set(meeting, mapOf("title" to round.title, "weekId" to round.weekId,
                 "startsAt" to slot.start, "endsAt" to slot.end, "place" to place, "cancelled" to false))

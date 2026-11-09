@@ -936,22 +936,23 @@ class MainActivity : AppCompatActivity() {
                     else AlertDialog.Builder(this).setTitle("주차 선택")
                         .setItems(weeks.map { "${it.number}주차" }.toTypedArray()) { _, i ->
                             form("시간 후보 등록 (2~3개)", listOf(
-                                "모임 제목" to "", "후보 1 시작 (yyyy-MM-dd HH:mm)" to defaultDate(),
+                                "모임 제목" to "", "모임 장소 또는 온라인 접속 주소" to "", "후보 1 시작 (yyyy-MM-dd HH:mm)" to defaultDate(),
                                 "후보 1 종료" to "", "후보 2 시작" to "", "후보 2 종료" to "",
                                 "후보 3 시작 (선택)" to "", "후보 3 종료 (선택)" to "",
                             )) { values, finish ->
                                 val slots = mutableListOf<TimeCandidate>()
-                                var valid = values[0].isNotBlank()
+                                var valid = values[0].isNotBlank() && values[1].isNotBlank() &&
+                                    (!values[1].contains("://") || validHttps(values[1]))
                                 for (j in 0..2) {
-                                    val startText = values[1 + j * 2]; val endText = values[2 + j * 2]
+                                    val startText = values[2 + j * 2]; val endText = values[3 + j * 2]
                                     if (j == 2 && startText.isBlank() && endText.isBlank()) continue
                                     val start = parseDate(startText); val end = parseDate(endText)
                                     if (start == null || end == null || end <= start) valid = false
                                     else slots.add(TimeCandidate(start, end))
                                 }
                                 if (!valid || slots.distinct().size != slots.size) {
-                                    finish(Result.failure(IllegalArgumentException("서로 다른 시간 후보 2~3개와 제목을 입력해주세요. 종료는 시작보다 뒤여야 합니다.")))
-                                } else repo().createAvailability(study.id, values[0], weeks[i].id, slots) { r ->
+                                    finish(Result.failure(IllegalArgumentException("제목·장소와 서로 다른 시간 후보 2~3개를 입력해주세요. 종료는 시작보다 뒤여야 합니다.")))
+                                } else repo().createAvailability(study.id, values[0], weeks[i].id, slots, values[1]) { r ->
                                     r.onSuccess { showAvailability() }; finish(r)
                                 }
                             }
@@ -974,6 +975,16 @@ class MainActivity : AppCompatActivity() {
         val study = selected()
         val token = screen(round.title)
         label(if (round.meetingId.isBlank()) "가능·불가능을 선택한 뒤 저장해주세요." else "일정이 확정되어 응답을 마감했어요. 일정 화면에서 확인하세요.")
+        card("모임 장소", round.place.ifBlank { "장소 미설정 · 방장이 먼저 장소를 등록해주세요." })
+        if (round.place.isBlank() && round.meetingId.isBlank() && owner()) simpleLink("기존 후보에 장소 설정") {
+            form("모임 장소 설정", listOf("모임 장소 또는 온라인 접속 주소" to "")) { values, finish ->
+                if (values[0].isBlank() || (values[0].contains("://") && !validHttps(values[0]))) {
+                    finish(Result.failure(IllegalArgumentException("장소 또는 올바른 접속 주소를 입력해주세요.")))
+                } else repo().setAvailabilityPlace(study.id, round.id, values[0]) { r ->
+                    r.onSuccess { showAvailabilityDetail(round.copy(place = values[0])) }; finish(r)
+                }
+            }
+        }
         repo().members(study.id) { peopleResult ->
             if (!pending(token)) return@members
             peopleResult.onSuccess { people ->
@@ -995,11 +1006,16 @@ class MainActivity : AppCompatActivity() {
                                     AlertDialog.Builder(this).setTitle("후보 ${index + 1} 내 응답")
                                         .setItems(responseLabels) { _, which -> mine[index] = responseCodes[which]; change.text = "내 응답: ${responseLabels[which]}" }.show()
                                 }
-                                if (owner()) button("후보 ${index + 1}로 모임 확정") {
-                                    form("후보 ${index + 1} 모임 확정", listOf("장소 또는 https:// 링크" to "")) { values, finish ->
-                                        if (values[0].isBlank() || (values[0].contains("://") && !validHttps(values[0]))) {
-                                            finish(Result.failure(IllegalArgumentException("장소 또는 올바른 https 링크를 입력해주세요.")))
-                                        } else repo().confirmAvailability(study.id, round, index, values[0]) { r -> r.onSuccess { showMeetings() }; finish(r) }
+                                if (owner() && round.place.isNotBlank()) {
+                                    val confirm = button("후보 ${index + 1}로 모임 확정") {}
+                                    confirm.setOnClickListener {
+                                        if (online()) {
+                                            confirm.isEnabled = false
+                                            repo().confirmAvailability(study.id, round, index) { r ->
+                                                confirm.isEnabled = true
+                                                r.onSuccess { showMeetings() }.onFailure { error(it) }
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -48,6 +48,7 @@ service cloud.firestore {
       return d.meetingId is string && d.meetingId.size() > 0 &&
         !exists(/databases/$(database)/documents/studies/$(studyId)/meetings/$(d.meetingId)) &&
         m.weekId == d.weekId && m.title == d.title && m.cancelled == false &&
+        validText(d.place) && m.place == d.place &&
         (matchesSlot(m, d.slots[0]) || matchesSlot(m, d.slots[1]) ||
           (d.slots.size() == 3 && matchesSlot(m, d.slots[2])));
     }
@@ -127,8 +128,8 @@ service cloud.firestore {
       match /availability/{roundId} {
         allow read: if isMember(studyId);
         allow create: if isOwner(studyId) &&
-          request.resource.data.keys().hasOnly(['title', 'weekId', 'slots', 'meetingId']) &&
-          validText(request.resource.data.title) && sameWeek(studyId, request.resource.data.weekId) &&
+          request.resource.data.keys().hasOnly(['title', 'weekId', 'slots', 'meetingId', 'place']) &&
+          validText(request.resource.data.title) && validText(request.resource.data.place) && sameWeek(studyId, request.resource.data.weekId) &&
           request.resource.data.meetingId == '' && request.resource.data.slots is list &&
           request.resource.data.slots.size() >= 2 && request.resource.data.slots.size() <= 3 &&
           validSlot(request.resource.data.slots[0]) && validSlot(request.resource.data.slots[1]) &&
@@ -137,7 +138,9 @@ service cloud.firestore {
             request.resource.data.slots[2] != request.resource.data.slots[0] &&
             request.resource.data.slots[2] != request.resource.data.slots[1]));
         allow update: if isOwner(studyId) && resource.data.meetingId == '' &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['meetingId']) && validConfirmation(studyId);
+          ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['meetingId']) && validConfirmation(studyId)) ||
+          (resource.data.get('place', '') == '' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['place']) &&
+            validText(request.resource.data.place)));
         allow delete: if false;
         match /responses/{userId} {
           allow read: if isMember(studyId);
