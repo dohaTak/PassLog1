@@ -8,9 +8,12 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
-import android.content.res.Configuration
 import android.text.InputType
+import android.text.Editable
+import android.text.TextWatcher
 import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.View
@@ -22,6 +25,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.OnBackPressedCallback
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
@@ -29,6 +33,9 @@ import com.google.firebase.firestore.FirebaseFirestore
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.text.ParsePosition
+import java.time.LocalDate
+import java.time.ZoneId
 
 class MainActivity : AppCompatActivity() {
     private val teal = Color.rgb(8, 156, 145)
@@ -43,14 +50,8 @@ class MainActivity : AppCompatActivity() {
     private var currentWeek: StudyWeek? = null
     private var page = "main"
     private var viewToken = 0
-
-    override fun attachBaseContext(newBase: Context) {
-        val korean = Locale.KOREAN
-        Locale.setDefault(korean)
-        val config = Configuration(newBase.resources.configuration)
-        config.setLocale(korean)
-        super.attachBaseContext(newBase.createConfigurationContext(config))
-    }
+    private var taskFilter = "전체"
+    private var taskReturnPage = "study"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,6 +63,11 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(pageBackground)
         }
         setContentView(root)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (page == "main" || page == "login") finish() else goBack()
+            }
+        })
         if (FirebaseApp.initializeApp(this) == null) {
             screen("PassLog", false)
             label("Firebase 연결이 필요해요", 21, true)
@@ -181,10 +187,6 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { goBack() }
         })
         header.addView(text(title, 23, true), LinearLayout.LayoutParams(0, -2, 1f))
-        if (page == "main") header.addView(text("알림", 14, true, teal).apply {
-            setPadding(dp(8), dp(8), 0, dp(8))
-            setOnClickListener { toast("새 알림이 있으면 이곳에서 확인할 수 있어요.") }
-        })
         root.addView(header)
         val scroll = ScrollView(this).apply { isFillViewport = true }
         body = LinearLayout(this).apply {
@@ -286,9 +288,24 @@ class MainActivity : AppCompatActivity() {
     private fun selected() = checkNotNull(currentStudy)
     private fun owner() = currentStudy?.ownerId == repo().uid
     private fun date(ms: Long) = if (ms <= 0) "날짜 미정" else SimpleDateFormat("M월 d일 HH:mm", Locale.KOREA).format(Date(ms))
-    private fun parseDate(text: String): Long? = try {
-        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).apply { isLenient = false }.parse(text)?.time
+    private fun parseDate(value: String): Long? {
+        val format = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).apply { isLenient = false }
+        val position = ParsePosition(0)
+        val parsed = format.parse(value, position)
+        return if (position.index == value.length) parsed?.time else null
+    }
+    private fun dayStart(value: String): Long? = try {
+        LocalDate.parse(value).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
     } catch (_: Exception) { null }
+    private fun dayText(value: Long) = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(Date(value))
+    private fun online(): Boolean {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val connected = manager.getNetworkCapabilities(manager.activeNetwork)
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        if (!connected) toast("인터넷 연결을 확인한 뒤 다시 시도해주세요.")
+        return connected
+    }
+
     private fun defaultDate() = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).format(Date(System.currentTimeMillis() + 86_400_000))
 
     private fun login() {
@@ -360,7 +377,8 @@ class MainActivity : AppCompatActivity() {
         val studiesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(studiesBox)
         simpleLink("초대 코드로 스터디 참여하기  ›") { joinStudy() }
-        simpleLink("로그아웃") { auth?.signOut(); login() }
+        simpleLink("삭제한 스터디 · 복구  ›") { showDeletedStudies() }
+        simpleLink("로그아웃") { auth?.signOut(); currentStudy = null; currentWeek = null; login() }
         tasksBox.addView(summaryCard("할 일을 불러오는 중이에요", ""))
         meetingsBox.addView(summaryCard("모임을 불러오는 중이에요", ""))
         repo().myStudies { result ->
@@ -423,8 +441,11 @@ class MainActivity : AppCompatActivity() {
         screen("새 스터디 만들기")
         val name = input("스터디 이름")
         val goal = input("학습 목표")
-        button("스터디 만들기") {
-            if (name.text.isBlank()) return@button toast("스터디 이름을 입력해주세요.")
+        val create = button("스터디 만들기") {}
+        create.setOnClickListener {
+            if (name.text.isBlank() || goal.text.isBlank()) return@setOnClickListener toast("스터디 이름과 목표를 입력해주세요.")
+            if (!online()) return@setOnClickListener
+            create.isEnabled = false
             repo().createStudy(name.text.toString().trim(), goal.text.toString().trim()) { result ->
                 result.onSuccess { created ->
                     currentStudy = created
@@ -433,7 +454,7 @@ class MainActivity : AppCompatActivity() {
                     label("초대 코드: ${created.id}")
                     button("코드 복사") { copy(created.id) }
                     button("스터디 홈으로") { openStudy(created) }
-                }.onFailure { error(it) }
+                }.onFailure { create.isEnabled = true; error(it) }
             }
         }
     }
@@ -442,16 +463,22 @@ class MainActivity : AppCompatActivity() {
         page = "join"
         screen("초대 코드로 참여")
         val code = input("방장에게 받은 코드")
-        button("스터디 확인") {
+        val check = button("스터디 확인") {}
+        check.setOnClickListener {
             val value = code.text.toString().trim()
-            if (value.isBlank()) return@button toast("코드를 입력해주세요.")
+            if (value.isBlank()) return@setOnClickListener toast("코드를 입력해주세요.")
+            if (!online()) return@setOnClickListener
+            check.isEnabled = false
             repo().previewStudy(value) { result ->
+                check.isEnabled = true
                 result.onSuccess { preview ->
                     AlertDialog.Builder(this).setTitle(preview.name)
                         .setMessage("이 스터디에 참여할까요?\n${preview.goal}")
                         .setNegativeButton("취소", null)
                         .setPositiveButton("참여") { _, _ ->
+                            check.isEnabled = false
                             repo().joinStudy(value) { joined ->
+                                check.isEnabled = true
                                 joined.onSuccess { openStudy(it) }.onFailure { error(it) }
                             }
                         }.show()
@@ -463,7 +490,28 @@ class MainActivity : AppCompatActivity() {
     private fun openStudy(study: Study) {
         currentStudy = study
         currentWeek = null
+        taskFilter = "전체"
         studyHome()
+    }
+
+    private fun showDeletedStudies() {
+        page = "deletedStudies"
+        val token = screen("삭제한 스터디")
+        label("내가 방장인 스터디만 복구할 수 있습니다.", 14, false, muted)
+        repo().myStudies(deletedOnly = true) { result ->
+            if (!pending(token)) return@myStudies
+            result.onSuccess { list ->
+                if (list.isEmpty()) label("삭제한 스터디가 없어요.")
+                list.forEach { study ->
+                    card(study.name, "기록 보관 중")
+                    button("${study.name} 복구") {
+                        confirmAction("스터디 복구", "${study.name}을 복구할까요? 기존 멤버와 기록이 다시 표시됩니다.") { finish ->
+                            repo().setStudyDeleted(study, false) { r -> r.onSuccess { appMain() }; finish(r) }
+                        }
+                    }
+                }
+            }.onFailure { error(it) }
+        }
     }
 
     private fun studyHome() {
@@ -471,10 +519,11 @@ class MainActivity : AppCompatActivity() {
         val study = selected()
         val token = screen(study.name)
         label(study.goal.ifBlank { "함께 준비하는 스터디" }, 14, false, muted)
+        simpleLink("참여 현황  ›") { showParticipation() }
         section("이번 주 목표", "전체 보기") { showWeeks() }
         val goalBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(goalBox)
-        section("내 할 일", "전체 보기") { showTasks() }
+        section("내 할 일", "전체 보기") { taskFilter = "내 할 일"; showTasks() }
         val taskBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(taskBox)
         section("다음 모임", "일정 보기") { showMeetings() }
@@ -483,23 +532,33 @@ class MainActivity : AppCompatActivity() {
         section("공지")
         card(if (study.notice.isBlank()) "등록된 공지가 없어요." else study.notice)
         if (owner()) simpleLink("공지 수정  ›") {
-            form("공지 수정", listOf("공지 내용" to study.notice)) { values ->
+            form("공지 수정", listOf("공지 내용" to study.notice)) { values, finish ->
                 repo().saveNotice(study.id, values[0]) { result ->
-                    result.onSuccess { currentStudy = study.copy(notice = values[0]); studyHome() }.onFailure { error(it) }
+                    result.onSuccess { currentStudy = study.copy(notice = values[0]); studyHome() }; finish(result)
                 }
             }
         }
         simpleLink("초대 코드 보기·복사  ›") {
-            AlertDialog.Builder(this).setTitle("초대 코드").setMessage(study.id)
-                .setPositiveButton("복사") { _, _ -> copy(study.id) }.setNegativeButton("닫기", null).show()
+            fun showCode() {
+                AlertDialog.Builder(this).setTitle("초대 코드").setMessage(study.id)
+                    .setPositiveButton("복사") { _, _ -> copy(study.id) }.setNegativeButton("닫기", null).show()
+            }
+            if (owner()) repo().prepareInvite(study) { r -> r.onSuccess { showCode() }.onFailure { error(it) } }
+            else showCode()
+        }
+        if (owner()) simpleLink("스터디 삭제") {
+            confirmAction("스터디 삭제", "${study.name}을 삭제할까요?\n모든 멤버의 목록에서 빠지고 새 참여가 중단됩니다. 기록은 보관되며 방장이 삭제한 스터디에서 복구할 수 있습니다.") { finish ->
+                repo().setStudyDeleted(study, true) { result -> result.onSuccess { appMain() }; finish(result) }
+            }
         }
         repo().weeks(study.id) { result ->
             if (!pending(token)) return@weeks
             result.onSuccess { list ->
-                val latest = list.firstOrNull()
+                val now = System.currentTimeMillis()
+                val latest = list.firstOrNull { it.startAt > 0 && now >= it.startAt && now < it.endAt }
                 currentWeek = latest
                 goalBox.removeAllViews()
-                goalBox.addView(if (latest == null) summaryCard("등록된 목표가 없어요", "방장이 이번 주 목표를 등록하면 표시돼요.", click = { showWeeks() })
+                goalBox.addView(if (latest == null) summaryCard("현재 기간의 목표가 없어요", "전체 보기에서 주차를 선택하거나 기간을 설정해주세요.", click = { showWeeks() })
                 else summaryCard(latest.goal, latest.scope, "${latest.number}주차", { showWeeks() }))
             }.onFailure { error(it) }
         }
@@ -538,7 +597,7 @@ class MainActivity : AppCompatActivity() {
                 list.forEach { week ->
                     val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                     listBox.addView(panel)
-                    panel.addView(lineCard("${week.number}주차 · ${week.goal}", week.scope) { currentWeek = week; showWeekDetail() })
+                    panel.addView(lineCard("${week.number}주차 · ${week.goal}", week.scope + if (week.startAt > 0) "\n${dayText(week.startAt)} ~ ${dayText(week.endAt - 1)}" else "\n기간 미설정") { currentWeek = week; showWeekDetail() })
                     if (owner()) panel.addView(text("목표 수정", 13, true, teal).apply {
                         setPadding(dp(8), 0, 0, dp(12)); setOnClickListener { weekDialog(week) }
                     })
@@ -559,13 +618,14 @@ class MainActivity : AppCompatActivity() {
             if (!pending(token)) return@tasks
             result.onSuccess { list ->
                 val relevant = list.filter { it.weekId == week.id }
-                rate.text = if (relevant.isEmpty()) "할 일 없음" else
+                rate.text = if (relevant.isEmpty()) "할 일 완료율 0% (등록된 할 일 없음)" else
                     "할 일 완료율 ${relevant.count { it.done } * 100 / relevant.size}% (${relevant.count { it.done }}/${relevant.size})"
             }.onFailure { error(it) }
         }
     }
 
     private fun showTasks() {
+        if (page != "tasks") taskReturnPage = page
         page = "tasks"
         val study = selected()
         val token = screen("할 일")
@@ -573,21 +633,45 @@ class MainActivity : AppCompatActivity() {
         if (owner()) button("+ 할 일 추가") {
             repo().weeks(study.id) { result -> result.onSuccess { taskDialog(null, it) }.onFailure { error(it) } }
         }
+        val filters = LinearLayout(this)
+        listOf("전체", "내 할 일", "미완료", "완료").forEach { filter ->
+            filters.addView(Button(this).apply {
+                text = filter; textSize = 12f; isAllCaps = false
+                isEnabled = taskFilter != filter
+                setOnClickListener { taskFilter = filter; showTasks() }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        body.addView(filters)
+        simpleLink(if (currentWeek == null) "주차 선택" else "모든 주차 보기") {
+            if (currentWeek == null) showWeeks() else { currentWeek = null; showTasks() }
+        }
         val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(listBox)
         repo().tasks(study.id) { result ->
             if (!pending(token)) return@tasks
             result.onSuccess { list ->
                 listBox.removeAllViews()
-                val visible = currentWeek?.let { week -> list.filter { it.weekId == week.id } } ?: list
+                val visible = list.filter { task ->
+                    (currentWeek == null || task.weekId == currentWeek?.id) && when (taskFilter) {
+                        "내 할 일" -> task.assigneeId == repo().uid
+                        "미완료" -> !task.done
+                        "완료" -> task.done
+                        else -> true
+                    }
+                }
                 if (visible.isEmpty()) listBox.addView(text("등록된 할 일이 없어요.", 14, false, muted))
                 visible.forEach { task ->
                     val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                     listBox.addView(panel)
+                    var changing = false
                     panel.addView(lineCard("${if (task.done) "✓" else "○"} ${task.title}",
-                        "${task.assigneeName} · ${date(task.dueAt)} · ${if (task.done) "완료" else "진행 중"}") {
-                        if (task.assigneeId == repo().uid) {
+                        "${task.assigneeName} · ${task.role} · ${date(task.dueAt)} · ${if (task.done) "완료" else "진행 중"}") {
+                        if (changing) return@lineCard
+                        if (task.assigneeId == repo().uid && online()) {
+                            changing = true
                             repo().setTaskDone(study.id, task.id, !task.done) { changed ->
+                                changing = false
+                                if (!pending(token)) return@setTaskDone
                                 changed.onSuccess { showTasks() }.onFailure { error(it) }
                             }
                         } else toast("담당자만 완료 상태를 바꿀 수 있어요.")
@@ -596,6 +680,14 @@ class MainActivity : AppCompatActivity() {
                         setPadding(dp(8), 0, 0, dp(12))
                         setOnClickListener {
                             repo().weeks(study.id) { result -> result.onSuccess { taskDialog(task, it) }.onFailure { error(it) } }
+                        }
+                    })
+                    if (owner()) panel.addView(text("삭제", 13, true, Color.DKGRAY).apply {
+                        setPadding(dp(8), dp(8), 0, dp(12))
+                        setOnClickListener {
+                            confirmAction("할 일 삭제", "${task.title} 항목을 삭제할까요?") { finish ->
+                                repo().deleteTask(study.id, task.id) { r -> r.onSuccess { showTasks() }; finish(r) }
+                            }
                         }
                     })
                 }
@@ -607,19 +699,46 @@ class MainActivity : AppCompatActivity() {
         page = "meetings"
         val study = selected()
         val token = screen("모임 일정")
-        if (owner()) button("+ 일정 추가") { meetingDialog(null) }
+        label(study.name + (currentWeek?.let { " · ${it.number}주차" } ?: " · 모든 주차"), 14, false, muted)
+        if (currentWeek != null) simpleLink("모든 주차의 일정 보기") { currentWeek = null; showMeetings() }
+        simpleLink("가능 시간 응답·비교  ›") { showAvailability() }
+        if (owner()) button("+ 일정 추가") {
+            repo().weeks(study.id) { r -> r.onSuccess { meetingDialog(null, it) }.onFailure { error(it) } }
+        }
         val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(listBox)
         repo().meetings(study.id) { result ->
             if (!pending(token)) return@meetings
             result.onSuccess { list ->
                 listBox.removeAllViews()
-                if (list.isEmpty()) listBox.addView(text("등록된 모임이 없어요.", 14, false, muted))
-                list.forEach { meeting -> listBox.addView(lineCard(meeting.title,
-                    "${date(meeting.startsAt)} ~ ${date(meeting.endsAt)}\n${meeting.place}") {
-                    if (owner()) meetingDialog(meeting)
-                    else if (meeting.place.startsWith("https://")) openUrl(meeting.place)
-                }) }
+                val visible = list.filter { currentWeek == null || it.weekId == currentWeek?.id }
+                if (visible.isEmpty()) listBox.addView(text("등록된 모임이 없어요.", 14, false, muted))
+                visible.forEach { meeting ->
+                    val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                    listBox.addView(panel)
+                    panel.addView(lineCard((if (meeting.cancelled) "[취소] " else "") + meeting.title,
+                        "${date(meeting.startsAt)} ~ ${date(meeting.endsAt)}\n${meeting.place}") {
+                        if (meeting.place.startsWith("https://")) openUrl(meeting.place)
+                    })
+                    if (!meeting.cancelled) panel.addView(text("출석 확인·기록  ›", 15, true, teal).apply {
+                        setPadding(dp(8), dp(12), 0, dp(12))
+                        setOnClickListener { showAttendance(meeting) }
+                    })
+                    if (owner() && !meeting.cancelled) {
+                        panel.addView(text("일정 수정", 13, true, teal).apply {
+                            setPadding(dp(8), dp(8), 0, dp(8))
+                            setOnClickListener { repo().weeks(study.id) { r -> r.onSuccess { meetingDialog(meeting, it) }.onFailure { error(it) } } }
+                        })
+                        panel.addView(text("일정 취소", 13, true, Color.DKGRAY).apply {
+                            setPadding(dp(8), dp(8), 0, dp(12))
+                            setOnClickListener {
+                                confirmAction("일정 취소", "${meeting.title} 모임을 취소할까요?") { finish ->
+                                    repo().cancelMeeting(study.id, meeting.id) { r -> r.onSuccess { showMeetings() }; finish(r) }
+                                }
+                            }
+                        })
+                    }
+                }
             }.onFailure { error(it) }
         }
     }
@@ -628,64 +747,138 @@ class MainActivity : AppCompatActivity() {
         page = "materials"
         val study = selected()
         val token = screen("자료")
+        label(study.name + (currentWeek?.let { " · ${it.number}주차" } ?: " · 모든 주차"), 14, false, muted)
+        if (currentWeek != null) simpleLink("모든 주차의 자료 보기") { currentWeek = null; showMaterials() }
+        val search = input("자료 제목 검색")
         button("+ 자료 링크 등록") {
-            repo().weeks(study.id) { result -> result.onSuccess { materialDialog(null, it) }.onFailure { error(it) } }
+            repo().weeks(study.id) { r -> r.onSuccess { materialDialog(null, it) }.onFailure { error(it) } }
         }
         val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(listBox)
         repo().materials(study.id) { result ->
             if (!pending(token)) return@materials
             result.onSuccess { list ->
-                listBox.removeAllViews()
-                if (list.isEmpty()) listBox.addView(text("등록된 자료가 없어요.", 14, false, muted))
-                list.forEach { material ->
-                    val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                    listBox.addView(panel)
-                    panel.addView(lineCard(material.title,
-                        "${if (material.weekNumber > 0) "${material.weekNumber}주차 · " else ""}${material.url}") {
-                        openUrl(material.url)
-                    })
-                    if (material.authorId == repo().uid || owner()) panel.addView(text("자료 수정", 13, true, teal).apply {
-                        setPadding(dp(8), 0, 0, dp(12))
-                        setOnClickListener {
-                            repo().weeks(study.id) { r -> r.onSuccess { materialDialog(material, it) }.onFailure { error(it) } }
+                fun draw() {
+                    listBox.removeAllViews()
+                    val visible = list.filter { (currentWeek == null || it.weekId == currentWeek?.id) &&
+                        it.title.contains(search.text.toString().trim(), ignoreCase = true) }
+                    if (visible.isEmpty()) listBox.addView(text("조건에 맞는 자료가 없어요.", 14, false, muted))
+                    visible.forEach { material ->
+                        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                        listBox.addView(panel)
+                        val registered = if (material.createdAt > 0) date(material.createdAt) else "등록일 미기록"
+                        panel.addView(lineCard(material.title,
+                            "${material.weekNumber}주차 · ${material.authorName} · $registered\n${material.url}") { openUrl(material.url) })
+                        if (material.authorId == repo().uid) {
+                            panel.addView(text("자료 수정", 13, true, teal).apply {
+                                setPadding(dp(8), dp(8), 0, dp(8))
+                                setOnClickListener { repo().weeks(study.id) { r -> r.onSuccess { materialDialog(material, it) }.onFailure { error(it) } } }
+                            })
+                            panel.addView(text("자료 삭제", 13, true, Color.DKGRAY).apply {
+                                setPadding(dp(8), dp(8), 0, dp(12))
+                                setOnClickListener {
+                                    confirmAction("자료 삭제", "${material.title} 자료를 삭제할까요?") { finish ->
+                                        repo().deleteMaterial(study.id, material.id) { r -> r.onSuccess { showMaterials() }; finish(r) }
+                                    }
+                                }
+                            })
                         }
-                    })
+                    }
                 }
+                draw()
+                search.addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { draw() }
+                    override fun afterTextChanged(s: Editable?) {}
+                })
             }.onFailure { error(it) }
         }
     }
 
-    private fun form(title: String, labels: List<Pair<String, String>>, save: (List<String>) -> Unit) {
+    private fun confirmAction(title: String, message: String, action: ((Result<Unit>) -> Unit) -> Unit) {
+        val dialog = AlertDialog.Builder(this).setTitle(title).setMessage(message)
+            .setNegativeButton("돌아가기", null).setPositiveButton("확인", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (!online()) return@setOnClickListener
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = false
+                dialog.setCancelable(false)
+                action { result ->
+                    if (result.isSuccess) dialog.dismiss()
+                    else {
+                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = true
+                        dialog.setCancelable(true)
+                        error(result.exceptionOrNull()!!)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    // 저장 성공 때만 닫아 실패 후 입력값을 유지한다.
+    private fun form(title: String, labels: List<Pair<String, String>>,
+                     save: (List<String>, (Result<Unit>) -> Unit) -> Unit) {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(6), dp(20), dp(4))
         }
         val inputs = labels.map { (hint, value) ->
             EditText(this).apply {
-                this.hint = hint
-                setText(value)
-                textSize = 14f
-                setSingleLine(true)
+                this.hint = hint; setText(value); textSize = 14f; setSingleLine(true)
                 layout.addView(this)
             }
         }
-        AlertDialog.Builder(this).setTitle(title).setView(layout)
-            .setNegativeButton("취소", null)
-            .setPositiveButton("저장") { _, _ -> save(inputs.map { it.text.toString().trim() }) }
-            .show()
+        val dialog = AlertDialog.Builder(this).setTitle(title)
+            .setView(ScrollView(this).apply { addView(layout) })
+            .setNegativeButton("취소", null).setPositiveButton("저장", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (!online()) return@setOnClickListener
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = false
+                dialog.setCancelable(false)
+                save(inputs.map { it.text.toString().trim() }) { result ->
+                    if (result.isSuccess) dialog.dismiss()
+                    else {
+                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = true
+                        dialog.setCancelable(true)
+                        error(result.exceptionOrNull()!!)
+                    }
+                }
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                if (inputs.map { it.text.toString() } == labels.map { it.second }) dialog.dismiss()
+                else AlertDialog.Builder(this).setMessage("작성한 내용을 취소할까요?")
+                    .setNegativeButton("계속 작성", null).setPositiveButton("취소") { _, _ -> dialog.dismiss() }.show()
+            }
+        }
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.show()
     }
 
     private fun weekDialog(existing: StudyWeek?) {
+        val today = LocalDate.now()
         form(if (existing == null) "주차 등록" else "주차 수정", listOf(
             "주차 번호" to (existing?.number?.toString() ?: "1"),
             "이번 주 목표" to (existing?.goal ?: ""),
             "학습 범위" to (existing?.scope ?: ""),
-        )) { values ->
+            "시작일 (yyyy-MM-dd)" to (existing?.startAt?.takeIf { it > 0 }?.let { dayText(it) } ?: today.toString()),
+            "종료일 (yyyy-MM-dd)" to (existing?.endAt?.takeIf { it > 0 }?.let { dayText(it - 1) } ?: today.plusDays(6).toString()),
+        )) { values, finish ->
             val number = values[0].toIntOrNull()
-            if (number == null || number < 1 || values[1].isBlank()) return@form toast("주차 번호와 목표를 확인해주세요.")
-            repo().saveWeek(selected().id, existing?.id, number, values[1], values[2]) { result ->
-                result.onSuccess { showWeeks() }.onFailure { error(it) }
+            val start = dayStart(values[3]); val lastDay = dayStart(values[4])
+            if (number == null || number < 1 || values[1].isBlank() || values[2].isBlank() ||
+                start == null || lastDay == null || lastDay < start) {
+                finish(Result.failure(IllegalArgumentException("번호·목표·범위와 시작일·종료일을 확인해주세요.")))
+                return@form
+            }
+            val end = LocalDate.parse(values[4]).plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            repo().saveWeek(selected().id, existing?.id, number, values[1], values[2], start, end) { r ->
+                r.onSuccess { currentWeek = null; showWeeks() }; finish(r)
             }
         }
     }
@@ -706,13 +899,16 @@ class MainActivity : AppCompatActivity() {
                             next.dismiss()
                             form(if (existing == null) "할 일 등록" else "할 일 수정", listOf(
                                 "할 일 내용" to (existing?.title ?: ""),
+                                "역할 (선택: 발표·자료조사)" to (existing?.role ?: ""),
                                 "마감일 (yyyy-MM-dd HH:mm)" to (existing?.dueAt?.let { timestampInput(it) } ?: defaultDate()),
-                            )) { values ->
-                                val due = parseDate(values[1])
-                                if (values[0].isBlank() || due == null) return@form toast("내용과 마감일을 확인해주세요.")
+                            )) { values, finish ->
+                                val due = parseDate(values[2])
+                                if (values[0].isBlank() || due == null) {
+                                    finish(Result.failure(IllegalArgumentException("내용과 마감일을 확인해주세요."))); return@form
+                                }
                                 repo().saveTask(selected().id, existing?.id, weeks[index].id,
-                                    values[0], members[memberIndex], due) { saved ->
-                                    saved.onSuccess { showTasks() }.onFailure { error(it) }
+                                    values[0], members[memberIndex], due, values[1]) { saved ->
+                                    saved.onSuccess { showTasks() }; finish(saved)
                                 }
                             }
                         }.show()
@@ -721,20 +917,188 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun meetingDialog(existing: Meeting?) {
-        form(if (existing == null) "일정 추가" else "일정 수정", listOf(
-            "모임 제목" to (existing?.title ?: ""),
-            "시작 (yyyy-MM-dd HH:mm)" to (existing?.startsAt?.let { timestampInput(it) } ?: defaultDate()),
-            "종료 (yyyy-MM-dd HH:mm)" to (existing?.endsAt?.let { timestampInput(it) } ?: defaultDate()),
-            "장소 또는 https:// 접속 링크" to (existing?.place ?: ""),
-        )) { values ->
-            val start = parseDate(values[1]); val end = parseDate(values[2])
-            if (values[0].isBlank() || start == null || end == null || end <= start)
-                return@form toast("제목과 시작·종료 시간을 확인해주세요.")
-            repo().saveMeeting(selected().id, existing?.id, values[0], start, end, values[3]) { result ->
-                result.onSuccess { showMeetings() }.onFailure { error(it) }
+    private val responseLabels = arrayOf("미응답", "가능", "불가능")
+    private val responseCodes = listOf("UNANSWERED", "AVAILABLE", "UNAVAILABLE")
+    private val attendanceLabels = arrayOf("미기록", "출석", "지각", "결석")
+    private val attendanceCodes = listOf("UNRECORDED", "PRESENT", "LATE", "ABSENT")
+
+    private fun showAvailability() {
+        page = "availability"
+        val study = selected()
+        val weekId = currentWeek?.id
+        val token = screen("가능 시간 비교")
+        label(currentWeek?.let { "${it.number}주차" } ?: "모든 주차")
+        if (weekId != null) simpleLink("모든 주차 보기") { currentWeek = null; showAvailability() }
+        if (owner()) button("+ 시간 후보 등록") {
+            repo().weeks(study.id) { result ->
+                result.onSuccess { weeks ->
+                    if (weeks.isEmpty()) toast("먼저 주차 목표를 등록해주세요.")
+                    else AlertDialog.Builder(this).setTitle("주차 선택")
+                        .setItems(weeks.map { "${it.number}주차" }.toTypedArray()) { _, i ->
+                            form("시간 후보 등록 (2~3개)", listOf(
+                                "모임 제목" to "", "후보 1 시작 (yyyy-MM-dd HH:mm)" to defaultDate(),
+                                "후보 1 종료" to "", "후보 2 시작" to "", "후보 2 종료" to "",
+                                "후보 3 시작 (선택)" to "", "후보 3 종료 (선택)" to "",
+                            )) { values, finish ->
+                                val slots = mutableListOf<TimeCandidate>()
+                                var valid = values[0].isNotBlank()
+                                for (j in 0..2) {
+                                    val startText = values[1 + j * 2]; val endText = values[2 + j * 2]
+                                    if (j == 2 && startText.isBlank() && endText.isBlank()) continue
+                                    val start = parseDate(startText); val end = parseDate(endText)
+                                    if (start == null || end == null || end <= start) valid = false
+                                    else slots.add(TimeCandidate(start, end))
+                                }
+                                if (!valid || slots.distinct().size != slots.size) {
+                                    finish(Result.failure(IllegalArgumentException("서로 다른 시간 후보 2~3개와 제목을 입력해주세요. 종료는 시작보다 뒤여야 합니다.")))
+                                } else repo().createAvailability(study.id, values[0], weeks[i].id, slots) { r ->
+                                    r.onSuccess { showAvailability() }; finish(r)
+                                }
+                            }
+                        }.show()
+                }.onFailure { error(it) }
             }
         }
+        repo().availability(study.id) { result ->
+            if (!pending(token)) return@availability
+            result.onSuccess { rounds ->
+                val visible = rounds.filter { weekId == null || it.weekId == weekId }
+                if (visible.isEmpty()) label("등록된 시간 후보가 없어요.")
+                visible.forEach { round -> card(round.title, if (round.meetingId.isBlank()) "응답 중 · 눌러서 비교" else "일정 확정 · 응답 마감") { showAvailabilityDetail(round) } }
+            }.onFailure { error(it) }
+        }
+    }
+
+    private fun showAvailabilityDetail(round: Availability) {
+        page = "availabilityDetail"
+        val study = selected()
+        val token = screen(round.title)
+        label(if (round.meetingId.isBlank()) "가능·불가능을 선택한 뒤 저장해주세요." else "일정이 확정되어 응답을 마감했어요. 일정 화면에서 확인하세요.")
+        repo().members(study.id) { peopleResult ->
+            if (!pending(token)) return@members
+            peopleResult.onSuccess { people ->
+                repo().responses(study.id, round.id) { result ->
+                    if (!pending(token)) return@responses
+                    result.onSuccess { answers ->
+                        val mine = round.slots.indices.map { answers[repo().uid]?.getOrNull(it) ?: "UNANSWERED" }.toMutableList()
+                        round.slots.forEachIndexed { index, slot ->
+                            val available = people.count { answers[it.uid]?.getOrNull(index) == "AVAILABLE" }
+                            val unavailable = people.count { answers[it.uid]?.getOrNull(index) == "UNAVAILABLE" }
+                            card("후보 ${index + 1} · ${date(slot.start)}", "종료 ${date(slot.end)}\n가능 $available · 불가능 $unavailable · 미응답 ${people.size - available - unavailable}")
+                            people.forEach { p ->
+                                val state = answers[p.uid]?.getOrNull(index) ?: "UNANSWERED"
+                                label("${p.name}: ${responseLabels[responseCodes.indexOf(state).coerceAtLeast(0)]}", 14)
+                            }
+                            if (round.meetingId.isBlank()) {
+                                val change = button("내 응답: ${responseLabels[responseCodes.indexOf(mine[index]).coerceAtLeast(0)]}") {}
+                                change.setOnClickListener {
+                                    AlertDialog.Builder(this).setTitle("후보 ${index + 1} 내 응답")
+                                        .setItems(responseLabels) { _, which -> mine[index] = responseCodes[which]; change.text = "내 응답: ${responseLabels[which]}" }.show()
+                                }
+                                if (owner()) button("후보 ${index + 1}로 모임 확정") {
+                                    form("후보 ${index + 1} 모임 확정", listOf("장소 또는 https:// 링크" to "")) { values, finish ->
+                                        if (values[0].isBlank() || (values[0].contains("://") && !validHttps(values[0]))) {
+                                            finish(Result.failure(IllegalArgumentException("장소 또는 올바른 https 링크를 입력해주세요.")))
+                                        } else repo().confirmAvailability(study.id, round, index, values[0]) { r -> r.onSuccess { showMeetings() }; finish(r) }
+                                    }
+                                }
+                            }
+                        }
+                        if (round.meetingId.isBlank()) {
+                            label("미응답은 불가능으로 처리하지 않습니다. 방장은 응답 수를 확인한 뒤 후보를 확정합니다.", 13, false, muted)
+                            val save = button("내 응답 저장") {}
+                            save.setOnClickListener {
+                                if (online()) {
+                                    save.isEnabled = false
+                                    repo().saveResponse(study.id, round.id, mine.toList()) { r ->
+                                        save.isEnabled = true
+                                        r.onSuccess { showAvailabilityDetail(round) }.onFailure { error(it) }
+                                    }
+                                }
+                            }
+                        }
+                    }.onFailure { error(it) }
+                }
+            }.onFailure { error(it) }
+        }
+    }
+
+    private fun showAttendance(meeting: Meeting) {
+        page = "attendance"
+        val study = selected()
+        val token = screen("출석 · ${meeting.title}")
+        label("방장이 모임별로 출석을 기록합니다. 미기록은 결석이 아닙니다.", 14)
+        repo().members(study.id) { peopleResult ->
+            if (!pending(token)) return@members
+            peopleResult.onSuccess { people ->
+                repo().attendance(study.id, meeting.id) { result ->
+                    if (!pending(token)) return@attendance
+                    result.onSuccess { records ->
+                        people.forEach { p ->
+                            val status = attendanceCodes.indexOf(records[p.uid] ?: "UNRECORDED").coerceAtLeast(0)
+                            card(p.name, attendanceLabels[status])
+                            if (owner()) button("${p.name} 출석 변경") {
+                                AlertDialog.Builder(this).setTitle(p.name).setItems(attendanceLabels) { _, which ->
+                                    confirmAction("출석 저장", "${p.name}: ${attendanceLabels[which]}으로 저장할까요?") { finish ->
+                                        repo().saveAttendance(study.id, meeting.id, p.uid, attendanceCodes[which]) { r ->
+                                            r.onSuccess { showAttendance(meeting) }; finish(r)
+                                        }
+                                    }
+                                }.show()
+                            }
+                        }
+                    }.onFailure { error(it) }
+                }
+            }.onFailure { error(it) }
+        }
+    }
+
+    private fun showParticipation() {
+        page = "participation"
+        val study = selected()
+        val weekId = currentWeek?.id
+        val token = screen("참여 현황")
+        label(currentWeek?.let { "${it.number}주차" } ?: "전체 기간")
+        button("집계할 주차 선택") {
+            repo().weeks(study.id) { r -> r.onSuccess { weeks ->
+                AlertDialog.Builder(this).setTitle("집계 범위")
+                    .setItems((listOf("전체 기간") + weeks.map { "${it.number}주차" }).toTypedArray()) { _, index ->
+                        currentWeek = if (index == 0) null else weeks[index - 1]; showParticipation()
+                    }.show()
+            }.onFailure { error(it) } }
+        }
+        label("취소한 모임은 제외합니다. 미기록에는 아직 출석을 기록하지 않은 모임도 포함됩니다.", 13, false, muted)
+        repo().participation(study.id, weekId) { result ->
+            if (!pending(token)) return@participation
+            result.onSuccess { rows -> rows.forEach { row ->
+                card(row.member.name, "출석 ${row.present} · 지각 ${row.late} · 결석 ${row.absent} · 미기록 ${row.unrecorded}\n할 일 완료 ${row.done}/${row.assigned}개 · 자료 등록 ${row.materials}개")
+            } }.onFailure { error(it) }
+        }
+    }
+
+    private fun meetingDialog(existing: Meeting?, weeks: List<StudyWeek>) {
+        if (weeks.isEmpty()) return toast("먼저 주차 목표를 등록해주세요.")
+        AlertDialog.Builder(this).setTitle("모임 주차 선택")
+            .setSingleChoiceItems(weeks.map { "${it.number}주차" }.toTypedArray(),
+                weeks.indexOfFirst { it.id == existing?.weekId }.coerceAtLeast(0)) { choice, index ->
+                choice.dismiss()
+                form(if (existing == null) "일정 추가" else "일정 수정", listOf(
+                    "모임 제목" to (existing?.title ?: ""),
+                    "시작 (yyyy-MM-dd HH:mm)" to (existing?.startsAt?.let { timestampInput(it) } ?: defaultDate()),
+                    "종료 (yyyy-MM-dd HH:mm)" to (existing?.endsAt?.let { timestampInput(it) } ?: defaultDate()),
+                    "장소 또는 https:// 접속 링크" to (existing?.place ?: ""),
+                )) { values, finish ->
+                    val start = parseDate(values[1]); val end = parseDate(values[2])
+                    if (values[0].isBlank() || start == null || end == null || end <= start || values[3].isBlank() ||
+                        (values[3].contains("://") && !validHttps(values[3]))) {
+                        finish(Result.failure(IllegalArgumentException("제목·시작/종료 시간·장소 또는 https 링크를 확인해주세요.")))
+                        return@form
+                    }
+                    repo().saveMeeting(selected().id, existing?.id, values[0], start, end, values[3], weeks[index].id) { r ->
+                        r.onSuccess { showMeetings() }; finish(r)
+                    }
+                }
+            }.show()
     }
 
     private fun materialDialog(existing: MaterialLink?, weeks: List<StudyWeek>) {
@@ -746,12 +1110,13 @@ class MainActivity : AppCompatActivity() {
                 form(if (existing == null) "자료 등록" else "자료 수정", listOf(
                     "자료 제목" to (existing?.title ?: ""),
                     "https:// 공유 링크" to (existing?.url ?: ""),
-                )) { values ->
-                    if (values[0].isBlank() || !validHttps(values[1]))
-                        return@form toast("제목과 https:// 공유 링크를 확인해주세요.")
+                )) { values, finish ->
+                    if (values[0].isBlank() || !validHttps(values[1])) {
+                        finish(Result.failure(IllegalArgumentException("제목과 https:// 공유 링크를 확인해주세요."))); return@form
+                    }
                     repo().saveMaterial(selected().id, existing?.id, weeks[index].id,
                         weeks[index].number, values[0], values[1]) { result ->
-                        result.onSuccess { showMaterials() }.onFailure { error(it) }
+                        result.onSuccess { showMaterials() }; finish(result)
                     }
                 }
             }.show()
@@ -772,11 +1137,16 @@ class MainActivity : AppCompatActivity() {
     private fun goBack() {
         when (page) {
             "main", "login" -> Unit
-            "create", "join", "study" -> appMain()
-            "week", "tasks" -> showWeeks()
+            "create", "join", "study", "deletedStudies" -> appMain()
+            "availability", "attendance" -> showMeetings()
+            "availabilityDetail" -> showAvailability()
+            "week" -> showWeeks()
+            "tasks" -> when (taskReturnPage) {
+                "week" -> if (currentWeek != null) showWeekDetail() else showWeeks()
+                "main" -> appMain()
+                else -> studyHome()
+            }
             else -> studyHome()
         }
     }
-    @Deprecated("Use onBackPressedDispatcher for newer navigation")
-    override fun onBackPressed() = goBack()
 }

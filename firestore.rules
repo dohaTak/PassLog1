@@ -1,70 +1,175 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() {
-      return request.auth != null;
+    function signedIn() { return request.auth != null; }
+    function hasMembership(studyId) {
+      return signedIn() && exists(/databases/$(database)/documents/studies/$(studyId)/members/$(request.auth.uid));
     }
     function isMember(studyId) {
-      return signedIn() &&
-        exists(/databases/$(database)/documents/studies/$(studyId)/members/$(request.auth.uid));
+      return hasMembership(studyId) && !get(/databases/$(database)/documents/studies/$(studyId)).data.get('deleted', false);
     }
     function isOwner(studyId) {
-      return signedIn() &&
-        get(/databases/$(database)/documents/studies/$(studyId)).data.ownerId == request.auth.uid;
+      let d = get(/databases/$(database)/documents/studies/$(studyId)).data;
+      return signedIn() && d.ownerId == request.auth.uid && !d.get('deleted', false);
     }
-
+    function validText(value) { return value is string && value.size() > 0 && value.size() <= 500; }
+    function sameWeek(studyId, weekId) {
+      return weekId is string && exists(/databases/$(database)/documents/studies/$(studyId)/weeks/$(weekId));
+    }
+    function validTask(studyId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['weekId', 'title', 'assigneeId', 'assigneeName', 'dueAt', 'role', 'done', 'completedAt']) &&
+        validText(d.title) && d.done is bool && d.dueAt is int &&
+        sameWeek(studyId, d.weekId) && d.assigneeName is string && d.get('role', '') is string &&
+        exists(/databases/$(database)/documents/studies/$(studyId)/members/$(d.assigneeId));
+    }
+    function validMeeting(studyId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['title', 'startsAt', 'endsAt', 'place', 'weekId', 'cancelled']) &&
+        validText(d.title) && validText(d.place) && sameWeek(studyId, d.weekId) &&
+        d.startsAt is int && d.endsAt is int && d.endsAt > d.startsAt && d.cancelled is bool;
+    }
+    function validMaterial(studyId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['weekId', 'weekNumber', 'title', 'url', 'authorId', 'authorName', 'createdAt']) &&
+        validText(d.title) && d.url is string && d.url.matches('https://[^ /]+.*') &&
+        d.weekNumber is int && d.weekNumber > 0 && sameWeek(studyId, d.weekId);
+    }
+    function validSlot(slot) {
+      return slot is map && slot.keys().hasOnly(['start', 'end']) &&
+        slot.start is int && slot.end is int && slot.end > slot.start;
+    }
+    function matchesSlot(meeting, slot) {
+      return meeting.startsAt == slot.start && meeting.endsAt == slot.end;
+    }
+    function validConfirmation(studyId) {
+      let d = request.resource.data;
+      let m = getAfter(/databases/$(database)/documents/studies/$(studyId)/meetings/$(d.meetingId)).data;
+      return d.meetingId is string && d.meetingId.size() > 0 &&
+        !exists(/databases/$(database)/documents/studies/$(studyId)/meetings/$(d.meetingId)) &&
+        m.weekId == d.weekId && m.title == d.title && m.cancelled == false &&
+        (matchesSlot(m, d.slots[0]) || matchesSlot(m, d.slots[1]) ||
+          (d.slots.size() == 3 && matchesSlot(m, d.slots[2])));
+    }
     match /users/{userId} {
       allow read, create, update: if signedIn() && request.auth.uid == userId;
       allow delete: if false;
-
       match /memberships/{studyId} {
         allow read: if signedIn() && request.auth.uid == userId;
         allow create: if signedIn() && request.auth.uid == userId &&
+          request.resource.data.keys().hasOnly(['studyId', 'joinedAt']) &&
+          request.resource.data.studyId == studyId &&
           getAfter(/databases/$(database)/documents/studies/$(studyId)/members/$(userId)).data.uid == userId;
         allow update, delete: if false;
       }
     }
-
-    match /studies/{studyId} {
-      // A signed-in user needs to preview the study name after entering its unguessable ID.
+    // 코드로 한 건의 이름만 확인한다. 내부 목표·공지와 분리한다.
+    match /studyPreviews/{studyId} {
       allow get: if signedIn();
       allow list: if false;
-      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid;
-      allow update: if isOwner(studyId) &&
-        request.resource.data.ownerId == resource.data.ownerId;
+      allow create, update: if signedIn() &&
+        getAfter(/databases/$(database)/documents/studies/$(studyId)).data.ownerId == request.auth.uid &&
+        request.resource.data.keys().hasOnly(['name', 'deleted']) &&
+        request.resource.data.get('deleted', false) is bool &&
+        request.resource.data.get('deleted', false) == getAfter(/databases/$(database)/documents/studies/$(studyId)).data.get('deleted', false) &&
+        validText(request.resource.data.name) &&
+        request.resource.data.name == getAfter(/databases/$(database)/documents/studies/$(studyId)).data.name;
       allow delete: if false;
-
+    }
+    match /studies/{studyId} {
+      allow get: if hasMembership(studyId);
+      allow list: if false;
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.keys().hasOnly(['name', 'goal', 'ownerId', 'notice', 'createdAt']) &&
+        validText(request.resource.data.name) && validText(request.resource.data.goal);
+      allow update: if signedIn() && resource.data.ownerId == request.auth.uid && (
+        (isOwner(studyId) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['notice']) &&
+          request.resource.data.notice is string) ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleted']) &&
+          request.resource.data.deleted is bool &&
+          getAfter(/databases/$(database)/documents/studyPreviews/$(studyId)).data.get('deleted', false) == request.resource.data.deleted)
+      );
+      allow delete: if false;
       match /members/{userId} {
-        allow read: if isMember(studyId);
+        // 아직 가입하지 않은 본인 문서의 존재 여부도 확인할 수 있어야 한다.
+        allow get: if signedIn() && (request.auth.uid == userId || isMember(studyId));
+        allow list: if isMember(studyId);
         allow create: if signedIn() && request.auth.uid == userId &&
-          request.resource.data.uid == userId &&
-          getAfter(/databases/$(database)/documents/studies/$(studyId)).data.ownerId is string;
+          request.resource.data.keys().hasOnly(['uid', 'name', 'joinedAt']) &&
+          request.resource.data.uid == userId && validText(request.resource.data.name) &&
+          !getAfter(/databases/$(database)/documents/studies/$(studyId)).data.get('deleted', false) &&
+          getAfter(/databases/$(database)/documents/studyPreviews/$(studyId)).data.name is string;
         allow update, delete: if false;
       }
       match /weeks/{weekId} {
         allow read: if isMember(studyId);
-        allow create, update, delete: if isOwner(studyId);
+        allow create, update: if isOwner(studyId) &&
+          request.resource.data.keys().hasOnly(['number', 'goal', 'scope', 'startAt', 'endAt', 'updatedAt']) &&
+          request.resource.data.number is int && request.resource.data.number > 0 &&
+          validText(request.resource.data.goal) && validText(request.resource.data.scope) &&
+          request.resource.data.startAt is int && request.resource.data.endAt is int &&
+          request.resource.data.endAt > request.resource.data.startAt;
+        allow delete: if false;
       }
       match /tasks/{taskId} {
         allow read: if isMember(studyId);
-        allow create: if isOwner(studyId) && request.resource.data.done == false;
-        allow update: if isOwner(studyId) ||
+        allow create: if isOwner(studyId) && validTask(studyId) && request.resource.data.done == false;
+        allow update: if validTask(studyId) && (
+          (isOwner(studyId) && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['weekId', 'title', 'assigneeId', 'assigneeName', 'dueAt', 'role'])) ||
           (isMember(studyId) && resource.data.assigneeId == request.auth.uid &&
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done', 'completedAt']));
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done', 'completedAt']) &&
+            (request.resource.data.completedAt == request.time ||
+              (!request.resource.data.done && request.resource.data.completedAt == null)))
+        );
         allow delete: if isOwner(studyId);
+      }
+      match /availability/{roundId} {
+        allow read: if isMember(studyId);
+        allow create: if isOwner(studyId) &&
+          request.resource.data.keys().hasOnly(['title', 'weekId', 'slots', 'meetingId']) &&
+          validText(request.resource.data.title) && sameWeek(studyId, request.resource.data.weekId) &&
+          request.resource.data.meetingId == '' && request.resource.data.slots is list &&
+          request.resource.data.slots.size() >= 2 && request.resource.data.slots.size() <= 3 &&
+          validSlot(request.resource.data.slots[0]) && validSlot(request.resource.data.slots[1]) &&
+          request.resource.data.slots[0] != request.resource.data.slots[1] &&
+          (request.resource.data.slots.size() == 2 || (validSlot(request.resource.data.slots[2]) &&
+            request.resource.data.slots[2] != request.resource.data.slots[0] &&
+            request.resource.data.slots[2] != request.resource.data.slots[1]));
+        allow update: if isOwner(studyId) && resource.data.meetingId == '' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['meetingId']) && validConfirmation(studyId);
+        allow delete: if false;
+        match /responses/{userId} {
+          allow read: if isMember(studyId);
+          allow create, update: if isMember(studyId) && request.auth.uid == userId &&
+            getAfter(/databases/$(database)/documents/studies/$(studyId)/availability/$(roundId)).data.meetingId == '' &&
+            request.resource.data.keys().hasOnly(['states']) && request.resource.data.states is list &&
+            request.resource.data.states.size() == get(/databases/$(database)/documents/studies/$(studyId)/availability/$(roundId)).data.slots.size() &&
+            request.resource.data.states.toSet().hasOnly(['AVAILABLE', 'UNAVAILABLE', 'UNANSWERED']);
+          allow delete: if false;
+        }
       }
       match /meetings/{meetingId} {
         allow read: if isMember(studyId);
-        allow create, update, delete: if isOwner(studyId);
+        allow create, update: if isOwner(studyId) && validMeeting(studyId);
+        allow delete: if false;
+        match /attendance/{userId} {
+          allow read: if isMember(studyId);
+          allow create, update: if isOwner(studyId) &&
+            exists(/databases/$(database)/documents/studies/$(studyId)/members/$(userId)) &&
+            getAfter(/databases/$(database)/documents/studies/$(studyId)/meetings/$(meetingId)).data.cancelled == false &&
+            request.resource.data.keys().hasOnly(['status']) &&
+            request.resource.data.status in ['PRESENT', 'LATE', 'ABSENT', 'UNRECORDED'];
+          allow delete: if false;
+        }
       }
       match /materials/{materialId} {
         allow read: if isMember(studyId);
-        allow create: if isMember(studyId) && request.resource.data.authorId == request.auth.uid;
-        allow update: if isMember(studyId) &&
-          (isOwner(studyId) || resource.data.authorId == request.auth.uid) &&
-          request.resource.data.authorId == resource.data.authorId;
-        allow delete: if isMember(studyId) &&
-          (isOwner(studyId) || resource.data.authorId == request.auth.uid);
+        allow create: if isMember(studyId) && validMaterial(studyId) &&
+          request.resource.data.authorId == request.auth.uid && request.resource.data.createdAt == request.time;
+        allow update: if isMember(studyId) && validMaterial(studyId) && resource.data.authorId == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['weekId', 'weekNumber', 'title', 'url']);
+        allow delete: if isMember(studyId) && resource.data.authorId == request.auth.uid;
       }
     }
   }
