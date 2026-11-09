@@ -191,6 +191,17 @@ class PassLogRepository(
             .addOnFailureListener { callback(Result.failure(it)) }
     }
 
+        fun deleteMaterial(
+        studyId: String,
+        materialId: String,
+        callback: (Result<Unit>) -> Unit
+    ) {
+        study(studyId).collection("materials").document(materialId)
+            .delete()
+            .addOnSuccessListener { callback(Result.success(Unit)) }
+            .addOnFailureListener { callback(Result.failure(it)) }
+    }
+        
     private fun DocumentSnapshot.toStudy() = Study(id, getString("name") ?: "스터디",
         getString("goal") ?: "", getString("ownerId") ?: "", getString("notice") ?: "")
     private fun DocumentSnapshot.toWeek() = StudyWeek(id, getLong("number")?.toInt() ?: 0,
