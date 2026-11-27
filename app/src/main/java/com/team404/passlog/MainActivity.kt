@@ -659,7 +659,15 @@ class MainActivity : AppCompatActivity() {
                         else -> true
                     }
                 }
-                if (visible.isEmpty()) listBox.addView(text("등록된 할 일이 없어요.", 14, false, muted))
+             if (visible.isEmpty()) {
+    val message = when (taskFilter) {
+        "내 할 일" -> "나에게 배정된 할 일이 없어요."
+        "미완료" -> "미완료 할 일이 없어요."
+        "완료" -> "완료된 할 일이 없어요."
+        else -> "등록된 할 일이 없어요."
+    }
+    listBox.addView(text(message, 14, false, muted))
+}
                 visible.forEach { task ->
                     val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                     listBox.addView(panel)
