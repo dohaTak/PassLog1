@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -862,7 +864,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun personalEventDialog() {
-        form("개인 일정 추가", listOf("일정 제목" to "", "날짜와 시간 (yyyy-MM-dd HH:mm)" to "")) { values, finish ->
+        form("개인 일정 추가", listOf("일정 제목" to "", "날짜와 시간" to ""), mapOf(1 to true)) { values, finish ->
             val date = try { LocalDateTime.parse(values[1], DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm").withResolverStyle(java.time.format.ResolverStyle.STRICT)).atZone(seoul).toInstant().toEpochMilli() } catch (_: Exception) { null }
             if (values[0].isBlank() || date == null) {
                 finish(Result.failure(IllegalArgumentException("제목과 날짜·시간을 확인해주세요.")))
@@ -1024,16 +1026,44 @@ class MainActivity : AppCompatActivity() {
     }
 
     // 저장 성공 때만 닫아 실패 후 입력값을 유지한다.
-    private fun form(title: String, labels: List<Pair<String, String>>,
+    private fun form(title: String, labels: List<Pair<String, String>>, dateFields: Map<Int, Boolean> = emptyMap(),
                      save: (List<String>, (Result<Unit>) -> Unit) -> Unit) {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(6), dp(20), dp(4))
         }
-        val inputs = labels.map { (hint, value) ->
+        val inputs = labels.mapIndexed { index, (hint, value) ->
             EditText(this).apply {
                 this.hint = hint; setText(value); textSize = 14f; setSingleLine(true)
+                val withTime = dateFields[index]
+                if (withTime != null) {
+                    layout.addView(text(hint, 13, true, muted).apply { setPadding(0, dp(10), 0, 0) })
+                    this.hint = if (withTime) "날짜와 시간 선택" else "날짜 선택"
+                    isFocusable = false
+                    setOnClickListener {
+                        val initial = try {
+                            if (withTime) LocalDateTime.parse(text.toString(), DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                            else LocalDate.parse(text.toString()).atStartOfDay()
+                        } catch (_: Exception) { LocalDateTime.now(seoul) }
+                        DatePickerDialog(this@MainActivity, { _, year, month, day ->
+                            val selected = LocalDate.of(year, month + 1, day)
+                            if (withTime) {
+                                TimePickerDialog(this@MainActivity, { _, hour, minute ->
+                                    setText(selected.atTime(hour, minute).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")))
+                                }, initial.hour, initial.minute, true).show()
+                            } else setText(selected.toString())
+                        }, initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
+                    }
+                }
                 layout.addView(this)
+                if (withTime != null && hint.contains("선택")) {
+                    val dateInput = this
+                    layout.addView(text("선택한 날짜 지우기", 12, false, teal).apply {
+                        gravity = Gravity.END
+                        setPadding(0, dp(4), 0, dp(4))
+                        setOnClickListener { dateInput.setText("") }
+                    })
+                }
             }
         }
         val dialog = AlertDialog.Builder(this).setTitle(title)
@@ -1071,9 +1101,9 @@ class MainActivity : AppCompatActivity() {
             "주차 번호" to (existing?.number?.toString() ?: "1"),
             "이번 주 목표" to (existing?.goal ?: ""),
             "학습 범위" to (existing?.scope ?: ""),
-            "시작일 (yyyy-MM-dd)" to (existing?.startAt?.takeIf { it > 0 }?.let { dayText(it) } ?: today.toString()),
-            "종료일 (yyyy-MM-dd)" to (existing?.endAt?.takeIf { it > 0 }?.let { dayText(it - 1) } ?: today.plusDays(6).toString()),
-        )) { values, finish ->
+            "시작일" to (existing?.startAt?.takeIf { it > 0 }?.let { dayText(it) } ?: today.toString()),
+            "종료일" to (existing?.endAt?.takeIf { it > 0 }?.let { dayText(it - 1) } ?: today.plusDays(6).toString()),
+        ), mapOf(3 to false, 4 to false)) { values, finish ->
             val number = values[0].toIntOrNull()
             val start = dayStart(values[3]); val lastDay = dayStart(values[4])
             if (number == null || number < 1 || values[1].isBlank() || values[2].isBlank() ||
@@ -1105,8 +1135,8 @@ class MainActivity : AppCompatActivity() {
                             form(if (existing == null) "할 일 등록" else "할 일 수정", listOf(
                                 "할 일 내용" to (existing?.title ?: ""),
                                 "역할 (선택: 발표·자료조사)" to (existing?.role ?: ""),
-                                "마감일 (yyyy-MM-dd HH:mm)" to (existing?.dueAt?.let { timestampInput(it) } ?: defaultDate()),
-                            )) { values, finish ->
+                                "마감일" to (existing?.dueAt?.let { timestampInput(it) } ?: defaultDate()),
+                            ), mapOf(2 to true)) { values, finish ->
                                 val due = parseDate(values[2])
                                 if (values[0].isBlank() || due == null) {
                                     finish(Result.failure(IllegalArgumentException("내용과 마감일을 확인해주세요."))); return@form
@@ -1141,10 +1171,10 @@ class MainActivity : AppCompatActivity() {
                     else AlertDialog.Builder(this).setTitle("주차 선택")
                         .setItems(weeks.map { "${it.number}주차" }.toTypedArray()) { _, i ->
                             form("시간 후보 등록 (2~3개)", listOf(
-                                "모임 제목" to "", "모임 장소 또는 온라인 접속 주소" to "", "후보 1 시작 (yyyy-MM-dd HH:mm)" to defaultDate(),
+                                "모임 제목" to "", "모임 장소 또는 온라인 접속 주소" to "", "후보 1 시작" to defaultDate(),
                                 "후보 1 종료" to "", "후보 2 시작" to "", "후보 2 종료" to "",
                                 "후보 3 시작 (선택)" to "", "후보 3 종료 (선택)" to "",
-                            )) { values, finish ->
+                            ), (2..7).associateWith { true }) { values, finish ->
                                 val slots = mutableListOf<TimeCandidate>()
                                 var valid = values[0].isNotBlank() && values[1].isNotBlank() &&
                                     (!values[1].contains("://") || validHttps(values[1]))
@@ -1305,10 +1335,10 @@ class MainActivity : AppCompatActivity() {
                 choice.dismiss()
                 form(if (existing == null) "일정 추가" else "일정 수정", listOf(
                     "모임 제목" to (existing?.title ?: ""),
-                    "시작 (yyyy-MM-dd HH:mm)" to (existing?.startsAt?.let { timestampInput(it) } ?: defaultDate()),
-                    "종료 (yyyy-MM-dd HH:mm)" to (existing?.endsAt?.let { timestampInput(it) } ?: defaultDate()),
+                    "시작" to (existing?.startsAt?.let { timestampInput(it) } ?: defaultDate()),
+                    "종료" to (existing?.endsAt?.let { timestampInput(it) } ?: defaultDate()),
                     "장소 또는 https:// 접속 링크" to (existing?.place ?: ""),
-                )) { values, finish ->
+                ), mapOf(1 to true, 2 to true)) { values, finish ->
                     val start = parseDate(values[1]); val end = parseDate(values[2])
                     if (values[0].isBlank() || start == null || end == null || end <= start || values[3].isBlank() ||
                         (values[3].contains("://") && !validHttps(values[3]))) {
