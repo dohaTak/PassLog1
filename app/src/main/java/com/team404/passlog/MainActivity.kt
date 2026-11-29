@@ -51,6 +51,7 @@ class MainActivity : AppCompatActivity() {
     private var page = "main"
     private var viewToken = 0
     private var taskFilter = "전체"
+    private var myTaskFilter = "전체"
     private var taskReturnPage = "study"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -392,7 +393,7 @@ class MainActivity : AppCompatActivity() {
             }
             if (studies.isEmpty()) {
                 tasksBox.removeAllViews(); meetingsBox.removeAllViews()
-                tasksBox.addView(summaryCard("예정된 할 일이 없어요", "스터디에 참여하면 내 할 일이 여기에 모여요."))
+                tasksBox.addView(summaryCard("현재 진행할 내 할 일이 없어요.", "스터디에 참여하면 배정된 할 일을 확인할 수 있어요."))
                 meetingsBox.addView(summaryCard("예정된 모임이 없어요", "등록된 다음 모임을 여기에 보여드려요."))
                 return@myStudies
             }
@@ -415,7 +416,14 @@ class MainActivity : AppCompatActivity() {
                             openStudy(study); showMeetings()
                         }))
                     }
-                if (tasksBox.childCount == 0) tasksBox.addView(summaryCard("예정된 할 일이 없어요", "지금은 마감이 남은 내 할 일이 없어요."))
+                if (tasksBox.childCount == 0) {
+                    tasksBox.addView(
+                        summaryCard(
+                            "현재 진행할 내 할 일이 없어요.",
+                            "새로운 할 일이 배정되면 여기에 표시됩니다."
+                        )
+                    )
+                }
                 if (meetingsBox.childCount == 0) meetingsBox.addView(summaryCard("예정된 모임이 없어요", "새 모임이 등록되면 여기에 보여드려요."))
             }
             studies.forEach { study ->
@@ -491,6 +499,7 @@ class MainActivity : AppCompatActivity() {
         currentStudy = study
         currentWeek = null
         taskFilter = "전체"
+        myTaskFilter = "전체"
         studyHome()
     }
 
@@ -523,7 +532,12 @@ class MainActivity : AppCompatActivity() {
         section("이번 주 목표", "전체 보기") { showWeeks() }
         val goalBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(goalBox)
-        section("내 할 일", "전체 보기") { taskFilter = "내 할 일"; showTasks() }
+        section("내 할 일", "전체 보기") {
+            currentWeek = null
+            taskFilter = "내 할 일"
+            myTaskFilter = "전체"
+            showTasks()
+        }
         val taskBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(taskBox)
         section("다음 모임", "일정 보기") { showMeetings() }
@@ -642,6 +656,26 @@ class MainActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(0, -2, 1f))
         }
         body.addView(filters)
+
+        if (taskFilter == "내 할 일") {
+            val myFilters = LinearLayout(this)
+
+            listOf("전체", "미완료", "완료").forEach { filter ->
+                myFilters.addView(Button(this).apply {
+                    text = filter
+                    textSize = 12f
+                    isAllCaps = false
+                    isEnabled = myTaskFilter != filter
+
+                    setOnClickListener {
+                        myTaskFilter = filter
+                        showTasks()
+                    }
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+
+            body.addView(myFilters)
+        }
         simpleLink(if (currentWeek == null) "주차 선택" else "모든 주차 보기") {
             if (currentWeek == null) showWeeks() else { currentWeek = null; showTasks() }
         }
@@ -653,13 +687,30 @@ class MainActivity : AppCompatActivity() {
                 listBox.removeAllViews()
                 val visible = list.filter { task ->
                     (currentWeek == null || task.weekId == currentWeek?.id) && when (taskFilter) {
-                        "내 할 일" -> task.assigneeId == repo().uid
+                        "내 할 일" -> task.assigneeId == repo().uid &&
+                                when (myTaskFilter) {
+                                    "미완료" -> !task.done
+                                    "완료" -> task.done
+                                    else -> true
+                                }
                         "미완료" -> !task.done
                         "완료" -> task.done
                         else -> true
                     }
                 }
-                if (visible.isEmpty()) listBox.addView(text("등록된 할 일이 없어요.", 14, false, muted))
+                if (visible.isEmpty()) {
+                    val message = when (taskFilter) {
+                        "내 할 일" -> when (myTaskFilter) {
+                            "미완료" -> "나의 미완료 할 일이 없어요."
+                            "완료" -> "내가 완료한 할 일이 없어요."
+                            else -> "나에게 배정된 할 일이 없어요."
+                        }
+                        "미완료" -> "미완료 할 일이 없어요."
+                        "완료" -> "완료된 할 일이 없어요."
+                        else -> "등록된 할 일이 없어요."
+                    }
+                    listBox.addView(text(message, 14, false, muted))
+                }
                 visible.forEach { task ->
                     val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                     listBox.addView(panel)
@@ -1127,8 +1178,16 @@ class MainActivity : AppCompatActivity() {
                     "자료 제목" to (existing?.title ?: ""),
                     "https:// 공유 링크" to (existing?.url ?: ""),
                 )) { values, finish ->
-                    if (values[0].isBlank() || !validHttps(values[1])) {
-                        finish(Result.failure(IllegalArgumentException("제목과 https:// 공유 링크를 확인해주세요."))); return@form
+                    if (values[0].isBlank()) {
+                        finish(Result.failure(IllegalArgumentException("자료 제목을 입력해주세요.")))
+                        return@form
+                    }
+
+                    if (!validHttps(values[1]) ||
+                        !android.util.Patterns.WEB_URL.matcher(values[1]).matches() ||
+                        values[1].any { it.isWhitespace() }) {
+                        finish(Result.failure(IllegalArgumentException("잘못된 자료 링크입니다. 올바른 https:// 주소를 입력해주세요.")))
+                        return@form
                     }
                     repo().saveMaterial(selected().id, existing?.id, weeks[index].id,
                         weeks[index].number, values[0], values[1]) { result ->
