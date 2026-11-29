@@ -814,25 +814,30 @@ class MainActivity : AppCompatActivity() {
                     val visible = list.filter { (currentWeek == null || it.weekId == currentWeek?.id) &&
                         it.title.contains(search.text.toString().trim(), ignoreCase = true) }
                     if (visible.isEmpty()) listBox.addView(text("조건에 맞는 자료가 없어요.", 14, false, muted))
-                    visible.forEach { material ->
-                        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                        listBox.addView(panel)
-                        val registered = if (material.createdAt > 0) date(material.createdAt) else "등록일 미기록"
-                        panel.addView(lineCard(material.title,
-                            "${material.weekNumber}주차 · ${material.authorName} · $registered\n${material.url}") { openUrl(material.url) })
-                        if (material.authorId == repo().uid) {
-                            panel.addView(text("자료 수정", 13, true, teal).apply {
-                                setPadding(dp(8), dp(8), 0, dp(8))
-                                setOnClickListener { repo().weeks(study.id) { r -> r.onSuccess { materialDialog(material, it) }.onFailure { error(it) } } }
-                            })
-                            panel.addView(text("자료 삭제", 13, true, Color.DKGRAY).apply {
-                                setPadding(dp(8), dp(8), 0, dp(12))
-                                setOnClickListener {
-                                    confirmAction("자료 삭제", "${material.title} 자료를 삭제할까요?") { finish ->
-                                        repo().deleteMaterial(study.id, material.id) { r -> r.onSuccess { showMaterials() }; finish(r) }
+                    visible.groupBy { it.weekNumber }.toSortedMap().forEach { (weekNumber, materials) ->
+                        listBox.addView(text("${weekNumber}주차", 20, true, Color.DKGRAY).apply {
+                            setPadding(dp(8), dp(16), 0, dp(8))
+                        })
+                        materials.forEach { material ->
+                            val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                            listBox.addView(panel)
+                            val registered = if (material.createdAt > 0) date(material.createdAt) else "등록일 미기록"
+                            panel.addView(lineCard(material.title,
+                                "${material.authorName} · $registered\n${material.url}") { openUrl(material.url) })
+                            if (material.authorId == repo().uid) {
+                                panel.addView(text("자료 수정", 13, true, teal).apply {
+                                    setPadding(dp(8), dp(8), 0, dp(8))
+                                    setOnClickListener { repo().weeks(study.id) { r -> r.onSuccess { materialDialog(material, it) }.onFailure { error(it) } } }
+                                })
+                                panel.addView(text("자료 삭제", 13, true, Color.DKGRAY).apply {
+                                    setPadding(dp(8), dp(8), 0, dp(12))
+                                    setOnClickListener {
+                                        confirmAction("자료 삭제", "${material.title} 자료를 삭제할까요?") { finish ->
+                                            repo().deleteMaterial(study.id, material.id) { r -> r.onSuccess { showMaterials() }; finish(r) }
+                                        }
                                     }
-                                }
-                            })
+                                })
+                            }
                         }
                     }
                 }
