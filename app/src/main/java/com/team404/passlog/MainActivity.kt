@@ -196,7 +196,7 @@ class MainActivity : AppCompatActivity() {
         }
         scroll.addView(body)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        if (page in listOf("main", "study", "weeks", "week", "tasks", "meetings", "materials")) addBottomNav()
+        if (page in listOf("main", "study", "weeks", "week", "tasks", "meetings", "materialStudies", "materials")) addBottomNav()
         return token
     }
 
@@ -225,7 +225,7 @@ class MainActivity : AppCompatActivity() {
                         0 -> appMain()
                         1 -> if (currentStudy == null) appMain() else studyHome()
                         2 -> if (currentStudy == null) toast("먼저 스터디를 선택해주세요.") else showMeetings()
-                        3 -> if (currentStudy == null) toast("먼저 스터디를 선택해주세요.") else showMaterials()
+                        3 -> showMaterialStudies()
                     }
                 }
             }
@@ -794,6 +794,31 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showMaterialStudies() {
+        page = "materialStudies"
+        val token = screen("자료")
+        label("자료를 볼 스터디를 선택해주세요.", 14, false, muted)
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(listBox)
+        listBox.addView(text("스터디를 불러오는 중이에요.", 14, false, muted))
+        repo().myStudies { result ->
+            if (!pending(token)) return@myStudies
+            listBox.removeAllViews()
+            result.onSuccess { studies ->
+                if (studies.isEmpty()) {
+                    listBox.addView(text("참여 중인 스터디가 없어요.", 14, false, muted))
+                }
+                studies.forEach { study ->
+                    listBox.addView(summaryCard(study.name, study.goal, "스터디", {
+                        currentStudy = study
+                        currentWeek = null
+                        showMaterials()
+                    }))
+                }
+            }.onFailure { error(it) }
+        }
+    }
+
     private fun showMaterials() {
         page = "materials"
         val study = selected()
@@ -1218,7 +1243,8 @@ class MainActivity : AppCompatActivity() {
     private fun goBack() {
         when (page) {
             "main", "login" -> Unit
-            "create", "join", "study", "deletedStudies" -> appMain()
+            "create", "join", "study", "deletedStudies", "materialStudies" -> appMain()
+            "materials" -> showMaterialStudies()
             "availability", "attendance" -> showMeetings()
             "availabilityDetail" -> showAvailability()
             "week" -> showWeeks()
