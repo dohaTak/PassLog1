@@ -792,14 +792,22 @@ class MainActivity : AppCompatActivity() {
                     header.addView(text(month, 16, true, Color.WHITE).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
                     header.addView(right, LinearLayout.LayoutParams(dp(36), -2))
                     area.addView(header)
-                    val days = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.WHITE) }
-                    val names = listOf("월", "화", "수", "목", "금", "토", "일")
+                    val days = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        setBackgroundColor(Color.WHITE)
+                        dividerDrawable = GradientDrawable().apply { setColor(Color.rgb(225, 228, 230)); setSize(dp(1), dp(1)) }
+                        showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
+                    }
+                    val names = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
                     for (i in 0..6) {
                         val date = start.plusDays(i.toLong())
                         val cell = LinearLayout(this).apply {
                             orientation = LinearLayout.VERTICAL; setPadding(dp(3), dp(8), dp(3), dp(8)); minimumHeight = dp(135)
                         }
-                        cell.addView(text("${names[i]} ${date.dayOfMonth}", 12, true, ink))
+                        cell.addView(text(names[i], 11, true, muted).apply { gravity = Gravity.CENTER })
+                        cell.addView(text("${date.dayOfMonth}", 14, true, ink).apply {
+                            gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(4))
+                        })
                         events.filter { (_, m) -> m.startsAt > 0 && java.time.Instant.ofEpochMilli(m.startsAt).atZone(seoul).toLocalDate() == date }
                             .forEach { (study, meeting) -> cell.addView(text(meeting.title, 11, false, Color.BLACK).apply {
                                 setPadding(0, dp(5), 0, 0); setOnClickListener { currentStudy = study; currentWeek = null; showMeetings() }
@@ -820,15 +828,29 @@ class MainActivity : AppCompatActivity() {
                         val daysLeft = ChronoUnit.DAYS.between(today, date)
                         return if (daysLeft == 0L) "D-Day" else "D-$daysLeft"
                     }
+                    fun addDdayRow(title: String, time: Long) {
+                        val row = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(0, dp(4), 0, dp(4))
+                        }
+                        row.addView(text(title, 13), LinearLayout.LayoutParams(0, -2, 1f))
+                        row.addView(text(dday(time), 12, true, teal).apply {
+                            gravity = Gravity.CENTER
+                            setPadding(dp(10), dp(4), dp(10), dp(4))
+                            background = cardBackground(Color.rgb(226, 244, 242))
+                        })
+                        area.addView(row)
+                    }
                     area.addView(text("할 일", 17, true).apply { setPadding(0, dp(10), 0, dp(6)) })
                     val upcomingTasks = tasks.filter { (_, t) -> t.dueAt > 0 && !java.time.Instant.ofEpochMilli(t.dueAt).atZone(seoul).toLocalDate().isBefore(today) }.sortedBy { it.second.dueAt }.take(3)
                     if (upcomingTasks.isEmpty()) area.addView(text("다가오는 할 일이 없어요.", 13, false, muted))
-                    upcomingTasks.forEach { (study, task) -> area.addView(text("${task.title} · ${study.name}  ${dday(task.dueAt)}", 13)) }
+                    upcomingTasks.forEach { (study, task) -> addDdayRow("${task.title} · ${study.name}", task.dueAt) }
                     area.addView(text("일정", 17, true).apply { setPadding(0, dp(14), 0, dp(6)) })
                     val upcoming = (events.map { (_, m) -> m.title to m.startsAt } + personal.map { it.title to it.startsAt })
                         .filter { it.second > 0 && !java.time.Instant.ofEpochMilli(it.second).atZone(seoul).toLocalDate().isBefore(today) }.sortedBy { it.second }.take(3)
                     if (upcoming.isEmpty()) area.addView(text("다가오는 일정이 없어요.", 13, false, muted))
-                    upcoming.forEach { (title, time) -> area.addView(text("$title  ${dday(time)}", 13)) }
+                    upcoming.forEach { (title, time) -> addDdayRow(title, time) }
                 }
                 repo().personalEvents { result -> result.onSuccess { personal = it }.onFailure { loadError = it }; finished() }
                 studies.forEach { study ->
