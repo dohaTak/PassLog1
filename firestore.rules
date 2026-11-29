@@ -32,7 +32,7 @@ service cloud.firestore {
     function validMaterial(studyId) {
       let d = request.resource.data;
       return d.keys().hasOnly(['weekId', 'weekNumber', 'title', 'url', 'authorId', 'authorName', 'createdAt']) &&
-        validText(d.title) && d.url is string && d.url.matches('https://[^ /]+.*') &&
+        validText(d.title) && d.url is string && d.url.matches('https?://[^ /]+.*') &&
         d.weekNumber is int && d.weekNumber > 0 && sameWeek(studyId, d.weekId);
     }
     function validSlot(slot) {

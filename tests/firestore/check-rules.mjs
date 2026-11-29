@@ -55,6 +55,7 @@ await ok('멤버 일정 취소 차단',updateDoc(doc(b,path+'/meetings/meeting1'
 await ok('방장 일정 취소',updateDoc(doc(a,path+'/meetings/meeting1'),{cancelled:true}));
 const material={weekId:'week1',weekNumber:1,title:'기출 해설',url:'https://example.com/notes',authorId:'member',authorName:'멤버',createdAt:serverTimestamp()};
 await ok('멤버 자료 등록',setDoc(doc(b,path+'/materials/material1'),material));
+await ok('HTTP 자료 링크 등록',setDoc(doc(b,path+'/materials/http'),{...material,url:'http://product.kyobobook.co.kr/detail/S000218629624'}));
 await ok('자료 URL 오류 차단',setDoc(doc(b,path+'/materials/bad'),{...material,url:'javascript:alert(1)'}),false);
 await ok('타인 이름으로 자료 등록 차단',setDoc(doc(a,path+'/materials/forged'),material),false);
 await ok('외부인 자료 열람 차단',getDoc(doc(c,path+'/materials/material1')),false);

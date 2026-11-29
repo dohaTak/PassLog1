@@ -1176,17 +1176,17 @@ class MainActivity : AppCompatActivity() {
                 dialog.dismiss()
                 form(if (existing == null) "자료 등록" else "자료 수정", listOf(
                     "자료 제목" to (existing?.title ?: ""),
-                    "https:// 공유 링크" to (existing?.url ?: ""),
+                    "http:// 또는 https:// 공유 링크" to (existing?.url ?: ""),
                 )) { values, finish ->
                     if (values[0].isBlank()) {
                         finish(Result.failure(IllegalArgumentException("자료 제목을 입력해주세요.")))
                         return@form
                     }
 
-                    if (!validHttps(values[1]) ||
+                    if (!validWebUrl(values[1]) ||
                         !android.util.Patterns.WEB_URL.matcher(values[1]).matches() ||
                         values[1].any { it.isWhitespace() }) {
-                        finish(Result.failure(IllegalArgumentException("잘못된 자료 링크입니다. 올바른 https:// 주소를 입력해주세요.")))
+                        finish(Result.failure(IllegalArgumentException("잘못된 자료 링크입니다. 올바른 http:// 또는 https:// 주소를 입력해주세요.")))
                         return@form
                     }
                     repo().saveMaterial(selected().id, existing?.id, weeks[index].id,
@@ -1199,8 +1199,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun timestampInput(ms: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).format(Date(ms))
     private fun validHttps(raw: String) = Uri.parse(raw).let { it.scheme == "https" && !it.host.isNullOrBlank() }
+    private fun validWebUrl(raw: String) = Uri.parse(raw).let { it.scheme in listOf("http", "https") && !it.host.isNullOrBlank() }
     private fun openUrl(raw: String) {
-        if (!validHttps(raw)) return toast("열 수 있는 공유 링크가 아니에요.")
+        if (!validWebUrl(raw)) return toast("열 수 있는 공유 링크가 아니에요.")
         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(raw))) }
         catch (_: Exception) { toast("링크를 열 앱을 찾지 못했어요.") }
     }
