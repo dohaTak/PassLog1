@@ -205,7 +205,7 @@ class MainActivity : AppCompatActivity() {
         }
         scroll.addView(body)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        if (page in listOf("main", "study", "weeks", "week", "tasks", "meetings", "calendar", "materialStudies", "materials")) addBottomNav()
+        if (page in listOf("main", "studyList", "study", "weeks", "week", "tasks", "meetings", "calendar", "materialStudies", "materials")) addBottomNav()
         return token
     }
 
@@ -217,7 +217,7 @@ class MainActivity : AppCompatActivity() {
         }
         val selectedTab = when (page) {
             "main" -> 0
-            "study", "weeks", "week", "tasks" -> 1
+            "studyList", "study", "weeks", "week", "tasks" -> 1
             "meetings", "calendar" -> 2
             else -> 3
         }
@@ -232,7 +232,7 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener {
                     when (index) {
                         0 -> appMain()
-                        1 -> if (currentStudy == null) appMain() else studyHome()
+                        1 -> showStudyList()
                         2 -> showCalendar()
                         3 -> showMaterialStudies()
                     }
@@ -530,6 +530,29 @@ class MainActivity : AppCompatActivity() {
                 }
             }.onFailure { error(it) }
         }
+    }
+
+    private fun showStudyList() {
+        page = "studyList"
+        currentStudy = null
+        currentWeek = null
+        val token = screen("내 스터디")
+        label("참여 중인 스터디를 선택해주세요.", 14, false, muted)
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(listBox)
+        listBox.addView(text("스터디를 불러오는 중이에요.", 14, false, muted))
+        repo().myStudies { result ->
+            if (!pending(token)) return@myStudies
+            listBox.removeAllViews()
+            result.onSuccess { studies ->
+                if (studies.isEmpty()) listBox.addView(text("참여 중인 스터디가 없어요.", 14, false, muted))
+                studies.forEach { study ->
+                    listBox.addView(summaryCard(study.name, study.goal.ifBlank { "목표를 확인해보세요." }, "스터디") { openStudy(study) })
+                }
+            }.onFailure { error(it) }
+        }
+        button("+ 스터디 만들기") { createStudy() }
+        simpleLink("초대 코드로 스터디 참여하기  ›") { joinStudy() }
     }
 
     private fun studyHome() {
@@ -1382,7 +1405,8 @@ class MainActivity : AppCompatActivity() {
     private fun goBack() {
         when (page) {
             "main", "login" -> Unit
-            "create", "join", "study", "deletedStudies", "materialStudies", "calendar" -> appMain()
+            "create", "join", "studyList", "deletedStudies", "materialStudies", "calendar" -> appMain()
+            "study" -> showStudyList()
             "materials" -> showMaterialStudies()
             "availability", "attendance" -> showMeetings()
             "availabilityDetail" -> showAvailability()
