@@ -25,6 +25,7 @@ data class MaterialLink(
     val id: String, val weekId: String, val weekNumber: Int, val title: String, val url: String,
     val authorId: String, val authorName: String = "", val createdAt: Long = 0L,
 )
+data class PersonalEvent(val title: String, val startsAt: Long)
 data class TimeCandidate(val start: Long, val end: Long)
 data class Availability(val id: String, val title: String, val weekId: String,
     val slots: List<TimeCandidate>, val meetingId: String, val place: String = "")
@@ -205,6 +206,25 @@ class PassLogRepository(
 
     fun deleteTask(studyId: String, taskId: String, callback: (Result<Unit>) -> Unit) {
         study(studyId).collection("tasks").document(taskId).delete()
+            .addOnSuccessListener { callback(Result.success(Unit)) }
+            .addOnFailureListener { callback(Result.failure(it)) }
+    }
+
+    fun personalEvents(callback: (Result<List<PersonalEvent>>) -> Unit) {
+        db.collection("users").document(uid).get().addOnSuccessListener { doc ->
+            val events = (doc.get("personalEvents") as? List<*>)?.mapNotNull { item ->
+                val data = item as? Map<*, *> ?: return@mapNotNull null
+                val title = data["title"] as? String ?: return@mapNotNull null
+                val startsAt = data["startsAt"] as? Long ?: return@mapNotNull null
+                PersonalEvent(title, startsAt)
+            } ?: emptyList()
+            callback(Result.success(events.sortedBy { it.startsAt }))
+        }.addOnFailureListener { callback(Result.failure(it)) }
+    }
+
+    fun addPersonalEvent(title: String, startsAt: Long, callback: (Result<Unit>) -> Unit) {
+        db.collection("users").document(uid).update("personalEvents",
+            FieldValue.arrayUnion(mapOf("title" to title, "startsAt" to startsAt)))
             .addOnSuccessListener { callback(Result.success(Unit)) }
             .addOnFailureListener { callback(Result.failure(it)) }
     }

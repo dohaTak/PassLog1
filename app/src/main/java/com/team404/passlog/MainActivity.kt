@@ -36,6 +36,11 @@ import java.util.Locale
 import java.text.ParsePosition
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.LocalDateTime
+import java.time.DayOfWeek
+import java.time.temporal.TemporalAdjusters
+import java.time.temporal.ChronoUnit
+import java.time.format.DateTimeFormatter
 
 class MainActivity : AppCompatActivity() {
     private val teal = Color.rgb(8, 156, 145)
@@ -53,6 +58,8 @@ class MainActivity : AppCompatActivity() {
     private var taskFilter = "전체"
     private var myTaskFilter = "전체"
     private var taskReturnPage = "study"
+    private val seoul = ZoneId.of("Asia/Seoul")
+    private var calendarWeek = LocalDate.now(seoul).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -196,7 +203,7 @@ class MainActivity : AppCompatActivity() {
         }
         scroll.addView(body)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        if (page in listOf("main", "study", "weeks", "week", "tasks", "meetings", "materialStudies", "materials")) addBottomNav()
+        if (page in listOf("main", "study", "weeks", "week", "tasks", "meetings", "calendar", "materialStudies", "materials")) addBottomNav()
         return token
     }
 
@@ -209,7 +216,7 @@ class MainActivity : AppCompatActivity() {
         val selectedTab = when (page) {
             "main" -> 0
             "study", "weeks", "week", "tasks" -> 1
-            "meetings" -> 2
+            "meetings", "calendar" -> 2
             else -> 3
         }
         val items = listOf("⌂" to "홈", "◫" to "스터디", "▦" to "일정", "▤" to "자료")
@@ -224,7 +231,7 @@ class MainActivity : AppCompatActivity() {
                     when (index) {
                         0 -> appMain()
                         1 -> if (currentStudy == null) appMain() else studyHome()
-                        2 -> if (currentStudy == null) toast("먼저 스터디를 선택해주세요.") else showMeetings()
+                        2 -> showCalendar()
                         3 -> showMaterialStudies()
                     }
                 }
@@ -746,6 +753,101 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showCalendar() {
+        page = "calendar"
+        val token = screen("일정")
+        val area = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(area)
+        area.addView(text("일정을 불러오는 중이에요.", 14, false, muted))
+        repo().myStudies { studyResult ->
+            if (!pending(token)) return@myStudies
+            studyResult.onFailure { area.removeAllViews(); error(it) }
+            studyResult.onSuccess { studies ->
+                val events = mutableListOf<Pair<Study, Meeting>>()
+                val tasks = mutableListOf<Pair<Study, StudyTask>>()
+                var personal = emptyList<PersonalEvent>()
+                var remaining = studies.size * 2 + 1
+                var loadError: Throwable? = null
+                fun finished() {
+                    remaining--
+                    if (remaining != 0 || !pending(token)) return
+                    area.removeAllViews()
+                    if (loadError != null) {
+                        area.addView(text("일부 일정을 불러오지 못했어요. 인터넷 연결을 확인해주세요.", 14, false, muted))
+                        area.addView(text("다시 불러오기", 14, true, teal).apply {
+                            setPadding(0, dp(8), 0, dp(8)); setOnClickListener { showCalendar() }
+                        })
+                        return
+                    }
+                    val start = calendarWeek
+                    val end = start.plusDays(6)
+                    val header = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(8), dp(8), dp(8), dp(8)); setBackgroundColor(Color.DKGRAY)
+                    }
+                    val left = text("‹", 26, true, Color.WHITE).apply { gravity = Gravity.CENTER; setOnClickListener { calendarWeek = calendarWeek.minusWeeks(1); showCalendar() } }
+                    val right = text("›", 26, true, Color.WHITE).apply { gravity = Gravity.CENTER; setOnClickListener { calendarWeek = calendarWeek.plusWeeks(1); showCalendar() } }
+                    val month = if (start.monthValue == end.monthValue) "${start.year}년 ${start.monthValue}월" else "${start.monthValue}월 – ${end.monthValue}월"
+                    header.addView(left, LinearLayout.LayoutParams(dp(36), -2))
+                    header.addView(text(month, 16, true, Color.WHITE).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
+                    header.addView(right, LinearLayout.LayoutParams(dp(36), -2))
+                    area.addView(header)
+                    val days = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.WHITE) }
+                    val names = listOf("월", "화", "수", "목", "금", "토", "일")
+                    for (i in 0..6) {
+                        val date = start.plusDays(i.toLong())
+                        val cell = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL; setPadding(dp(3), dp(8), dp(3), dp(8)); minimumHeight = dp(135)
+                        }
+                        cell.addView(text("${names[i]} ${date.dayOfMonth}", 12, true, ink))
+                        events.filter { (_, m) -> m.startsAt > 0 && java.time.Instant.ofEpochMilli(m.startsAt).atZone(seoul).toLocalDate() == date }
+                            .forEach { (study, meeting) -> cell.addView(text(meeting.title, 11, false, Color.BLACK).apply {
+                                setPadding(0, dp(5), 0, 0); setOnClickListener { currentStudy = study; currentWeek = null; showMeetings() }
+                            }) }
+                        personal.filter { java.time.Instant.ofEpochMilli(it.startsAt).atZone(seoul).toLocalDate() == date }
+                            .forEach { cell.addView(text(it.title, 11, false, Color.BLACK).apply { setPadding(0, dp(5), 0, 0) }) }
+                        tasks.filter { (_, t) -> t.dueAt > 0 && java.time.Instant.ofEpochMilli(t.dueAt).atZone(seoul).toLocalDate() == date }
+                            .forEach { (_, task) -> cell.addView(text("· ${task.title}", 11, false, Color.DKGRAY).apply { setPadding(0, dp(5), 0, 0) }) }
+                        days.addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
+                    }
+                    area.addView(days)
+                    area.addView(text("+ 개인 일정 추가", 14, true, teal).apply {
+                        gravity = Gravity.END; setPadding(0, dp(12), 0, dp(12)); setOnClickListener { personalEventDialog() }
+                    })
+                    val today = LocalDate.now(seoul)
+                    fun dday(ms: Long): String {
+                        val date = java.time.Instant.ofEpochMilli(ms).atZone(seoul).toLocalDate()
+                        val daysLeft = ChronoUnit.DAYS.between(today, date)
+                        return if (daysLeft == 0L) "D-Day" else "D-$daysLeft"
+                    }
+                    area.addView(text("할 일", 17, true).apply { setPadding(0, dp(10), 0, dp(6)) })
+                    val upcomingTasks = tasks.filter { (_, t) -> t.dueAt > 0 && !java.time.Instant.ofEpochMilli(t.dueAt).atZone(seoul).toLocalDate().isBefore(today) }.sortedBy { it.second.dueAt }.take(3)
+                    if (upcomingTasks.isEmpty()) area.addView(text("다가오는 할 일이 없어요.", 13, false, muted))
+                    upcomingTasks.forEach { (study, task) -> area.addView(text("${task.title} · ${study.name}  ${dday(task.dueAt)}", 13)) }
+                    area.addView(text("일정", 17, true).apply { setPadding(0, dp(14), 0, dp(6)) })
+                    val upcoming = (events.map { (_, m) -> m.title to m.startsAt } + personal.map { it.title to it.startsAt })
+                        .filter { it.second > 0 && !java.time.Instant.ofEpochMilli(it.second).atZone(seoul).toLocalDate().isBefore(today) }.sortedBy { it.second }.take(3)
+                    if (upcoming.isEmpty()) area.addView(text("다가오는 일정이 없어요.", 13, false, muted))
+                    upcoming.forEach { (title, time) -> area.addView(text("$title  ${dday(time)}", 13)) }
+                }
+                repo().personalEvents { result -> result.onSuccess { personal = it }.onFailure { loadError = it }; finished() }
+                studies.forEach { study ->
+                    repo().meetings(study.id) { result -> result.onSuccess { list -> events.addAll(list.filter { !it.cancelled }.map { study to it }) }.onFailure { loadError = it }; finished() }
+                    repo().tasks(study.id) { result -> result.onSuccess { list -> tasks.addAll(list.filter { !it.done && it.assigneeId == repo().uid }.map { study to it }) }.onFailure { loadError = it }; finished() }
+                }
+            }
+        }
+    }
+
+    private fun personalEventDialog() {
+        form("개인 일정 추가", listOf("일정 제목" to "", "날짜와 시간 (yyyy-MM-dd HH:mm)" to "")) { values, finish ->
+            val date = try { LocalDateTime.parse(values[1], DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm").withResolverStyle(java.time.format.ResolverStyle.STRICT)).atZone(seoul).toInstant().toEpochMilli() } catch (_: Exception) { null }
+            if (values[0].isBlank() || date == null) {
+                finish(Result.failure(IllegalArgumentException("제목과 날짜·시간을 확인해주세요.")))
+            } else repo().addPersonalEvent(values[0], date) { result -> result.onSuccess { showCalendar() }; finish(result) }
+        }
+    }
+
     private fun showMeetings() {
         page = "meetings"
         val study = selected()
@@ -1243,7 +1345,7 @@ class MainActivity : AppCompatActivity() {
     private fun goBack() {
         when (page) {
             "main", "login" -> Unit
-            "create", "join", "study", "deletedStudies", "materialStudies" -> appMain()
+            "create", "join", "study", "deletedStudies", "materialStudies", "calendar" -> appMain()
             "materials" -> showMaterialStudies()
             "availability", "attendance" -> showMeetings()
             "availabilityDetail" -> showAvailability()
