@@ -656,35 +656,26 @@ class MainActivity : AppCompatActivity() {
         if (owner()) button("+ 할 일 추가") {
             repo().weeks(study.id) { result -> result.onSuccess { taskDialog(null, it) }.onFailure { error(it) } }
         }
-        val filters = LinearLayout(this)
-        listOf("전체", "내 할 일", "미완료", "완료").forEach { filter ->
-            filters.addView(Button(this).apply {
-                text = filter; textSize = 12f; isAllCaps = false
-                isEnabled = taskFilter != filter
-                setOnClickListener { taskFilter = filter; showTasks() }
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        body.addView(filters)
-
-        if (taskFilter == "내 할 일") {
-            val myFilters = LinearLayout(this)
-
-            listOf("전체", "미완료", "완료").forEach { filter ->
-                myFilters.addView(Button(this).apply {
-                    text = filter
+        fun filterRow(label: String, options: List<String>, selected: String, choose: (String) -> Unit) {
+            body.addView(text(label, 13, true, muted).apply { setPadding(0, dp(10), 0, dp(4)) })
+            val row = LinearLayout(this)
+            options.forEach { option ->
+                row.addView(Button(this).apply {
+                    text = option
                     textSize = 12f
                     isAllCaps = false
-                    isEnabled = myTaskFilter != filter
-
-                    setOnClickListener {
-                        myTaskFilter = filter
-                        showTasks()
-                    }
-                }, LinearLayout.LayoutParams(0, -2, 1f))
+                    setTextColor(if (option == selected) Color.WHITE else ink)
+                    background = cardBackground(if (option == selected) teal else Color.rgb(230, 233, 235))
+                    setOnClickListener { choose(option); showTasks() }
+                }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(5) })
             }
-
-            body.addView(myFilters)
+            body.addView(row)
         }
+        filterRow("대상", listOf("전체 구성원", "내 할 일"),
+            if (taskFilter == "내 할 일") "내 할 일" else "전체 구성원") {
+            taskFilter = if (it == "내 할 일") "내 할 일" else "전체"
+        }
+        filterRow("상태", listOf("전체", "미완료", "완료"), myTaskFilter) { myTaskFilter = it }
         simpleLink(if (currentWeek == null) "주차 선택" else "모든 주차 보기") {
             if (currentWeek == null) showWeeks() else { currentWeek = null; showTasks() }
         }
@@ -695,27 +686,21 @@ class MainActivity : AppCompatActivity() {
             result.onSuccess { list ->
                 listBox.removeAllViews()
                 val visible = list.filter { task ->
-                    (currentWeek == null || task.weekId == currentWeek?.id) && when (taskFilter) {
-                        "내 할 일" -> task.assigneeId == repo().uid &&
-                                when (myTaskFilter) {
-                                    "미완료" -> !task.done
-                                    "완료" -> task.done
-                                    else -> true
-                                }
-                        "미완료" -> !task.done
-                        "완료" -> task.done
-                        else -> true
-                    }
+                    (currentWeek == null || task.weekId == currentWeek?.id) &&
+                        (taskFilter != "내 할 일" || task.assigneeId == repo().uid) &&
+                        when (myTaskFilter) {
+                            "미완료" -> !task.done
+                            "완료" -> task.done
+                            else -> true
+                        }
                 }
                 if (visible.isEmpty()) {
-                    val message = when (taskFilter) {
-                        "내 할 일" -> when (myTaskFilter) {
-                            "미완료" -> "나의 미완료 할 일이 없어요."
-                            "완료" -> "내가 완료한 할 일이 없어요."
-                            else -> "나에게 배정된 할 일이 없어요."
-                        }
-                        "미완료" -> "미완료 할 일이 없어요."
-                        "완료" -> "완료된 할 일이 없어요."
+                    val message = when {
+                        taskFilter == "내 할 일" && myTaskFilter == "미완료" -> "나의 미완료 할 일이 없어요."
+                        taskFilter == "내 할 일" && myTaskFilter == "완료" -> "내가 완료한 할 일이 없어요."
+                        taskFilter == "내 할 일" -> "나에게 배정된 할 일이 없어요."
+                        myTaskFilter == "미완료" -> "미완료 할 일이 없어요."
+                        myTaskFilter == "완료" -> "완료된 할 일이 없어요."
                         else -> "등록된 할 일이 없어요."
                     }
                     listBox.addView(text(message, 14, false, muted))
