@@ -7,6 +7,13 @@ import android.content.Intent
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.SweepGradient
+import android.graphics.Matrix
+import android.animation.ValueAnimator
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -377,30 +384,38 @@ class MainActivity : AppCompatActivity() {
         val token = screen("PassLog", false)
         label("안녕하세요, ${nickname}님", 24, true)
         label("오늘 준비할 일을 먼저 확인해보세요.", 14, false, muted)
+        val progressBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = cardBackground()
+        }
+        body.addView(progressBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(8) })
+        progressBox.addView(text("완료율", 13, true, teal).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(5), dp(14), dp(5))
+            background = cardBackground(Color.rgb(226, 244, 242))
+        }, LinearLayout.LayoutParams(-2, -2))
+        val progress = CompletionRing()
+        progressBox.addView(progress, LinearLayout.LayoutParams(dp(170), dp(170)))
+        val progressDetail = text("내 할 일을 불러오는 중이에요.", 13, false, muted).apply { gravity = Gravity.CENTER }
+        progressBox.addView(progressDetail)
         section("마감이 가까운 내 할 일")
         val tasksBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(tasksBox)
         section("다음 모임")
         val meetingsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(meetingsBox)
-        section("내 스터디", "+ 만들기") { createStudy() }
-        val studiesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        body.addView(studiesBox)
-        simpleLink("초대 코드로 스터디 참여하기  ›") { joinStudy() }
-        simpleLink("삭제한 스터디 · 복구  ›") { showDeletedStudies() }
         simpleLink("로그아웃") { auth?.signOut(); currentStudy = null; currentWeek = null; login() }
         tasksBox.addView(summaryCard("할 일을 불러오는 중이에요", ""))
         meetingsBox.addView(summaryCard("모임을 불러오는 중이에요", ""))
         repo().myStudies { result ->
             if (!pending(token)) return@myStudies
-            result.onFailure { error(it); return@myStudies }
+            result.onFailure { progressDetail.text = "완료율을 불러오지 못했어요."; error(it); return@myStudies }
             val studies = result.getOrThrow()
-            studiesBox.removeAllViews()
-            if (studies.isEmpty()) studiesBox.addView(summaryCard("참여한 스터디가 없어요", "스터디를 만들거나 초대 코드로 참여해주세요."))
-            studies.forEach { study ->
-                studiesBox.addView(summaryCard(study.name, study.goal.ifBlank { "목표를 확인해보세요." }, "스터디", { openStudy(study) }))
-            }
             if (studies.isEmpty()) {
+                progressDetail.text = "배정된 할 일이 없어요."
+                progress.setProgress(0)
                 tasksBox.removeAllViews(); meetingsBox.removeAllViews()
                 tasksBox.addView(summaryCard("현재 진행할 내 할 일이 없어요.", "스터디에 참여하면 배정된 할 일을 확인할 수 있어요."))
                 meetingsBox.addView(summaryCard("예정된 모임이 없어요", "등록된 다음 모임을 여기에 보여드려요."))
@@ -408,11 +423,19 @@ class MainActivity : AppCompatActivity() {
             }
             val allTasks = mutableListOf<Pair<Study, StudyTask>>()
             val allMeetings = mutableListOf<Pair<Study, Meeting>>()
+            var taskLoadFailed = false
             var remaining = studies.size * 2
             fun drawWhenReady() {
                 remaining--
                 if (remaining != 0 || !pending(token)) return
                 tasksBox.removeAllViews(); meetingsBox.removeAllViews()
+                if (taskLoadFailed) progressDetail.text = "완료율을 불러오지 못했어요."
+                else {
+                    val mine = allTasks.map { it.second }.filter { it.assigneeId == repo().uid }
+                    val completed = mine.count { it.done }
+                    progressDetail.text = if (mine.isEmpty()) "배정된 할 일이 없어요." else "내 할 일 $completed / ${mine.size} 완료"
+                    progress.setProgress(if (mine.isEmpty()) 0 else completed * 100 / mine.size)
+                }
                 allTasks.filter { !it.second.done && it.second.assigneeId == repo().uid }
                     .sortedBy { it.second.dueAt }.take(5).forEach { (study, task) ->
                         tasksBox.addView(summaryCard(task.title, "마감 ${date(task.dueAt)}", study.name, {
@@ -436,9 +459,69 @@ class MainActivity : AppCompatActivity() {
                 if (meetingsBox.childCount == 0) meetingsBox.addView(summaryCard("예정된 모임이 없어요", "새 모임이 등록되면 여기에 보여드려요."))
             }
             studies.forEach { study ->
-                repo().tasks(study.id) { r -> r.onSuccess { list -> allTasks.addAll(list.map { study to it }) }.onFailure { error(it) }; drawWhenReady() }
+                repo().tasks(study.id) { r -> r.onSuccess { list -> allTasks.addAll(list.map { study to it }) }.onFailure { taskLoadFailed = true; error(it) }; drawWhenReady() }
                 repo().meetings(study.id) { r -> r.onSuccess { list -> allMeetings.addAll(list.map { study to it }) }.onFailure { error(it) }; drawWhenReady() }
             }
+        }
+    }
+
+    private inner class CompletionRing : View(this) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var shown = 0f
+        private var available = false
+
+        fun setProgress(percent: Int) {
+            available = true
+            ValueAnimator.ofFloat(0f, percent.coerceIn(0, 100).toFloat()).apply {
+                duration = 700
+                addUpdateListener { shown = it.animatedValue as Float; invalidate() }
+                start()
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val radius = minOf(width, height) * 0.35f
+            val stroke = dp(12).toFloat()
+            val bounds = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = stroke
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.shader = null
+            paint.color = Color.rgb(225, 230, 231)
+            canvas.drawCircle(cx, cy, radius, paint)
+            if (shown > 0f) {
+                val gradient = SweepGradient(cx, cy, intArrayOf(Color.rgb(173, 238, 219), Color.rgb(8, 156, 145), Color.rgb(173, 238, 219)), null)
+                gradient.setLocalMatrix(Matrix().apply { setRotate(-90f, cx, cy) })
+                paint.shader = gradient
+                canvas.drawArc(bounds, -90f, shown * 3.6f, false, paint)
+                paint.shader = null
+                val angle = Math.toRadians((shown * 3.6 - 90.0))
+                val x = cx + radius * kotlin.math.cos(angle).toFloat()
+                val y = cy + radius * kotlin.math.sin(angle).toFloat()
+                canvas.save()
+                canvas.rotate(shown * 3.6f, x, y)
+                paint.style = Paint.Style.FILL
+                paint.color = teal
+                val arrow = Path().apply {
+                    moveTo(x + dp(10), y)
+                    lineTo(x - dp(6), y - dp(7))
+                    lineTo(x - dp(3), y)
+                    lineTo(x - dp(6), y + dp(7))
+                    close()
+                }
+                canvas.drawPath(arrow, paint)
+                canvas.restore()
+            }
+            paint.shader = null
+            paint.style = Paint.Style.FILL
+            paint.color = ink
+            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            paint.textSize = dp(29).toFloat()
+            paint.textAlign = Paint.Align.CENTER
+            canvas.drawText(if (available) "${shown.toInt()}%" else "—", cx, cy - (paint.ascent() + paint.descent()) / 2, paint)
         }
     }
 
@@ -553,6 +636,7 @@ class MainActivity : AppCompatActivity() {
         }
         button("+ 스터디 만들기") { createStudy() }
         simpleLink("초대 코드로 스터디 참여하기  ›") { joinStudy() }
+        simpleLink("삭제한 스터디 · 복구  ›") { showDeletedStudies() }
     }
 
     private fun studyHome() {
