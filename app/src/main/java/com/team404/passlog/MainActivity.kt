@@ -27,6 +27,7 @@ import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -974,13 +975,16 @@ class MainActivity : AppCompatActivity() {
         if (owner()) button("+ 일정 추가") {
             repo().weeks(study.id) { r -> r.onSuccess { meetingDialog(null, it) }.onFailure { error(it) } }
         }
+        val showCancelled = CheckBox(this).apply { text = "취소된 일정 보기"; textSize = 14f; setTextColor(muted) }
+        body.addView(showCancelled)
         val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(listBox)
         repo().meetings(study.id) { result ->
             if (!pending(token)) return@meetings
             result.onSuccess { list ->
+                fun drawMeetings() {
                 listBox.removeAllViews()
-                val visible = list.filter { currentWeek == null || it.weekId == currentWeek?.id }
+                val visible = list.filter { (currentWeek == null || it.weekId == currentWeek?.id) && (showCancelled.isChecked || !it.cancelled) }
                 if (visible.isEmpty()) listBox.addView(text("등록된 모임이 없어요.", 14, false, muted))
                 visible.forEach { meeting ->
                     val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1008,6 +1012,9 @@ class MainActivity : AppCompatActivity() {
                         })
                     }
                 }
+                }
+                showCancelled.setOnCheckedChangeListener { _, _ -> drawMeetings() }
+                drawMeetings()
             }.onFailure { error(it) }
         }
     }
